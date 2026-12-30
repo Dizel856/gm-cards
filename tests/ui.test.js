@@ -22,7 +22,7 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
     requests.push(message);
     let data={};const m=message.data;
     switch(message.id){
-      case 'OBR_TOOL_ACTIVATE':case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_POPOVER_OPEN':case 'OBR_POPOVER_CLOSE':case 'OBR_BROADCAST_SEND_MESSAGE':break;
+      case 'OBR_TOOL_ACTIVATE':case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_POPOVER_OPEN':case 'OBR_POPOVER_SET_WIDTH':case 'OBR_POPOVER_SET_HEIGHT':case 'OBR_POPOVER_CLOSE':case 'OBR_BROADCAST_SEND_MESSAGE':break;
       case 'OBR_PLAYER_GET_ROLE':data={role:isGM?'GM':'PLAYER'};break;
       case 'OBR_SCENE_IS_READY':data={ready:true};break;
       case 'OBR_SCENE_GRID_GET_DPI':data={dpi:160};break;
@@ -89,12 +89,12 @@ test('Native SDK integration via simulated Owlbear message bus: create, preserve
     assert.equal(item.text.type,'RICH');assert.equal(item.textItemType,'TEXT');
     assert.equal(item.text.richText[0].children[0].bold,true);
     assert.equal(item.position.x,550);assert.equal(item.position.y,384);
-    const id=item.id;item.position={x:200,y:400};item.scale={x:2,y:2};
+    const id=item.id;item.position={x:200,y:400};item.scale={x:2,y:2};const left=200-item.grid.offset.x*2,top=400-item.grid.offset.y*2;
     h.input('**Фаза 2**\n'+('Дополнительные характеристики. '.repeat(40)));
     h.$('visible').checked=true;h.$('visible').dispatchEvent(new h.w.Event('change'));
     h.doc.querySelector('[data-color="orange"]').click();
     await wait(()=>h.records[0].visible===true && h.records[0].image.url.includes('orange'));
-    assert.equal(h.records[0].id,id);assert.equal(h.records[0].position.x,200);assert.equal(h.records[0].scale.x,2);
+    assert.equal(h.records[0].id,id);assert.equal(h.records[0].position.x-h.records[0].grid.offset.x*2,left);assert.equal(h.records[0].position.y-h.records[0].grid.offset.y*2,top);assert.equal(h.records[0].scale.x,2);
     assert(h.records[0].image.height>200 || h.records[0].image.width>560);
     await wait(()=>!h.$('save').disabled);
     h.$('new').click();h.$('load').click();
@@ -173,7 +173,7 @@ test('Owlbear toolbar mode registers and double-click opens an anchored quick ed
     bg.reply('OBR_TOOL_MODE_EVENT_TOOL_DOUBLE_CLICK',{id:'club.gm-cards/tool/edit',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/edit',metadata:{}},event:{pointerPosition:{x:400,y:300},target:bg.records[0]}});
     await wait(()=>bg.requests.some(r=>r.id==='OBR_POPOVER_OPEN'));
     const pop=bg.requests.find(r=>r.id==='OBR_POPOVER_OPEN').data;
-    assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,400);assert.equal(pop.disableClickAway,false);
+    assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,Math.max(8,seed[0].position.x-seed[0].grid.offset.x));assert.equal(pop.hidePaper,true);assert.equal(pop.transformOrigin.horizontal,"LEFT");assert.equal(pop.disableClickAway,false);
     const oldHeight=bg.records[0].image.height;
     bg.records[0].text.richText=[{type:'paragraph',children:[{text:'Длинный текст '.repeat(300)}]}];
     bg.records[0].text.plainText='Длинный текст '.repeat(300);
@@ -363,5 +363,32 @@ test('Outside click closes the popover and the background saves its newest draft
   }finally{quick.dom.window.close();}
   const bg=setup({native:true,page:'background',seed,storage});
   try{await wait(()=>bg.records[0].text.plainText==='Последняя строка перед кликом'&&!bg.w.localStorage.getItem('gm-cards:quick-draft:1:'+seed[0].id));
+  }finally{bg.dom.window.close();}
+});
+
+test('Scene rich table renders inside paper as separate actual cells and sized text; GM-only source does not enter metadata',async()=>{
+  let seed,storage;
+  const h=setup({native:true});
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.input('## Лавка\n\n| Товар | Цена |\n| --- | --- |\n| Меч | 15 зм |');
+    h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    seed=JSON.parse(JSON.stringify(h.records));storage=Object.fromEntries(Object.keys(h.w.localStorage).map(k=>[k,h.w.localStorage.getItem(k)]));
+    assert.equal(seed[0].metadata['club.gm-cards/v1'].source,null);
+  }finally{h.dom.window.close();}
+  seed[0].position={x:1200,y:900};seed[0].scale={x:.7,y:1.3};seed[0].rotation=90;
+  const bg=setup({native:true,page:'background',seed,storage});
+  try{
+    await wait(()=>bg.localRecords.filter(x=>x.type==='SHAPE').length===4);
+    const note=bg.records[0];
+    const tags=bg.localRecords.filter(x=>x.type==='TEXT');
+    assert(tags.some(x=>x.text.plainText==='Лавка'&&x.text.style.fontSize>note.text.style.fontSize));
+    assert(tags.some(x=>x.text.plainText==='15 зм'));assert(tags.every(x=>!x.text.plainText.includes('|')));
+    for(const t of tags){
+      const px=(t.position.y-note.position.y)/note.scale.x+note.grid.offset.x;
+      const py=-(t.position.x-note.position.x)/note.scale.y+note.grid.offset.y;
+      assert(px>=21&&px<note.image.width-10,'text origin is inside the paper horizontally');
+      assert(py>=20&&py<note.image.height-5,'text origin is inside the paper vertically');
+    }
   }finally{bg.dom.window.close();}
 });

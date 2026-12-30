@@ -1,6 +1,7 @@
 import {decodeRich,sizeStep,sizeFactor} from './rich-source.js';
 import {htmlToMarkdown,markdownToRich,richToPlain,richToMarkdown,toNativeRich} from './markdown.js';
-import {FONT_SIZE,layoutFor,PALETTES,PADDING} from './model.js';
+import {FONT_SIZE,layoutFor,PALETTES,PADDING,KEY,chooseHeight} from './model.js';
+import {cardLayout} from './card-layout.js';
 export function renderInline(nodes,parent){
   for(const n of nodes??[]){
     if('text' in n){
@@ -38,9 +39,9 @@ export function renderRich(rich,target){
 }
 let ctx;
 try{ctx=document.createElement('canvas').getContext('2d')}catch{}
-export function measure(text,s,bold){
+export function measure(text,s,bold,italic=false){
   if(!ctx)return [...text].length*s*.58;
-  ctx.font=(bold?'700 ':'400 ')+s+'px Roboto, Arial, sans-serif';
+  ctx.font=(italic?'italic ':'')+(bold?'700 ':'400 ')+s+'px Roboto, Arial, sans-serif';
   return ctx.measureText(text).width;
 }
 let probe;
@@ -53,8 +54,8 @@ export function domMeasure(rich,width,fontSize){
 export function stateFor(md,color,fontSize=FONT_SIZE,manualWidth=null){
   const rich=decodeRich(md),plain=richToPlain(rich),nativeRich=toNativeRich(rich),nativePlain=richToPlain(nativeRich);
   const layout=layoutFor(rich,fontSize,measure,manualWidth,domMeasure);
-  const native=layoutFor(nativeRich,fontSize,measure,layout.width,domMeasure);
-  return {rich,plain,nativeRich,nativePlain,color,fontSize,manualWidth,...layout,nativeHeight:native.height};
+  const native=cardLayout(rich,layout.width,fontSize,measure);
+  return {rich,plain,nativeRich,nativePlain,color,fontSize,manualWidth,...layout,nativeHeight:chooseHeight(native.height+4)};
 
 }
 export function pasteMarkdown(e,textarea,onInput){
@@ -89,9 +90,12 @@ function richSignature(rich){
   }
   return JSON.stringify((rich??[]).map(canon));
 }
+export function sharedSource(md,rich){const source={md,signature:richSignature(rich)};return encodeURIComponent(JSON.stringify(source)).length<=12000?source:undefined;}
 export function rememberSource(id,md,rich){localWrite('gm-cards:source:1:'+id,{md,signature:richSignature(rich)});}
 export function sourceFromItem(item){
   if(item.text.type==='PLAIN')return item.text.plainText||'';
   const rich=item.text.richText,saved=localRead('gm-cards:source:1:'+item.id,null);
+  const shared=item.metadata?.[KEY]?.source;
+  if(shared&&shared.signature===richSignature(rich)&&typeof shared.md==='string')return shared.md;
   return saved&&(saved.signature===richSignature(rich)||saved.signature===JSON.stringify(rich))?saved.md:richToMarkdown(rich);
 }

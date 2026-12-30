@@ -1,6 +1,7 @@
 import OBR,{buildImage} from '@owlbear-rodeo/sdk';
 import {KEY,configFor,isGMCard,WIDTHS,FONT_SIZE,PALETTES,cardName} from './model.js';
-import {rememberSource} from './ui-shared.js';
+import {rememberSource,sharedSource,sourceFromItem} from './ui-shared.js';
+import {cardWorldPoint,resizeFromCorner,screenRect} from './geometry.js';
 export const BASE=new URL('./',location.href);
 export const QUICK_ID='club.gm-cards/quick-edit';
 export const TOOL_ID='club.gm-cards/tool';
@@ -23,15 +24,17 @@ export async function writeExisting(id,state,md,options={}){
   await preflight(conf.image.url);
   const [item]=await OBR.scene.items.getItems([id]);
   if(!isGMCard(item))throw Error('Карточка больше не находится на открытой сцене.');
+  const dpi=await OBR.scene.grid.getDpi();
+  rememberSource(id,md,state.nativeRich);
   await OBR.scene.items.updateItems([item],items=>{
     for(const it of items){
+      if(it.image.width!==state.width||it.image.height!==state.nativeHeight)it.position=resizeFromCorner(it,state.width,state.nativeHeight,dpi);
       it.image=conf.image;it.text=conf.text;it.name=conf.name;it.textItemType='TEXT';
       it.grid={...it.grid,offset:{x:state.width/2,y:state.nativeHeight/2}};
-      it.metadata={...it.metadata,...conf.metadata};
+      it.metadata={...it.metadata,...conf.metadata,[KEY]:{...conf.metadata[KEY],source:(options.visible??it.visible)?sharedSource(md,state.nativeRich)??null:null}};
       if(typeof options.visible==='boolean')it.visible=options.visible;
     }
   });
-  rememberSource(id,md,state.nativeRich);
 }
 export async function changeNativeColor(id,color){
   await requireGM();const p=PALETTES[color];if(!p)throw Error('Неизвестный цвет.');
@@ -45,10 +48,19 @@ export async function changeNativeColor(id,color){
     it.name=cardName(it.text.plainText||'',color);it.metadata={...it.metadata,[KEY]:{...it.metadata[KEY],color}};
   }});
 }
-export async function toggleNativeVisibility(id){
+export async function setNativeVisibility(id,wanted){
   await requireGM();const [item]=await OBR.scene.items.getItems([id]);if(!isGMCard(item))throw Error('Карточка не найдена.');
-  const visible=!item.visible;await OBR.scene.items.updateItems([item],items=>{for(const it of items)it.visible=visible;});return visible;
+  const visible=typeof wanted==='boolean'?wanted:!item.visible;
+  const source=sourceFromItem(item);
+  if(item.text.type==='RICH')rememberSource(id,source,item.text.richText);
+  await OBR.scene.items.updateItems([item],items=>{for(const it of items){
+    it.visible=visible;
+    it.metadata={...it.metadata,[KEY]:{...it.metadata[KEY],source:visible&&it.text.type==='RICH'?sharedSource(source,it.text.richText)??null:null}};
+  }});
+  return visible;
 }
+export const toggleNativeVisibility=id=>setNativeVisibility(id);
+
 export async function createNative(state,md,visible=false){
   await requireGM();
   if(!state.nativeHeight)throw Error('Слишком большая карточка.');
@@ -57,7 +69,7 @@ export async function createNative(state,md,visible=false){
   const [w,h]=await Promise.all([OBR.viewport.getWidth(),OBR.viewport.getHeight()]);
   const position=await OBR.viewport.inverseTransformPoint({x:w*.55,y:h*.48});
   const item=buildImage(conf.image,{dpi:160,offset:{x:state.width/2,y:state.nativeHeight/2}})
-    .name(conf.name).layer('NOTE').textItemType('TEXT').text(conf.text).position(position).visible(visible).metadata(conf.metadata).locked(false).build();
+    .name(conf.name).layer('NOTE').textItemType('TEXT').text(conf.text).position(position).visible(visible).metadata({...conf.metadata,[KEY]:{...conf.metadata[KEY],source:visible?sharedSource(md,state.nativeRich)??null:null}}).locked(false).build();
   await OBR.scene.items.addItems([item]);rememberSource(item.id,md,state.nativeRich);
   try{await OBR.player.select([item.id],true);}catch{}
   return item.id;
@@ -65,12 +77,20 @@ export async function createNative(state,md,visible=false){
 export async function openQuick(item,point){
   if(!isGMCard(item))return false;
   await requireGM();
-  const pos=await OBR.viewport.transformPoint(point??item.position);
-  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.6.0');
-  await OBR.popover.open({id:QUICK_ID,url:url.href,width:460,height:440,
-    anchorReference:'POSITION',anchorPosition:{left:pos.x,top:pos.y},
-    anchorOrigin:{horizontal:'CENTER',vertical:'CENTER'},
-    transformOrigin:{horizontal:'CENTER',vertical:'CENTER'},
-    disableClickAway:false,marginThreshold:12});
+  const [dpi,vw,vh]=await Promise.all([OBR.scene.grid.getDpi(),OBR.viewport.getWidth(),OBR.viewport.getHeight()]);
+  const rect=await screenRect(item,dpi,p=>OBR.viewport.transformPoint(p));
+  const toolbar=78,margin=8;
+  const width=Math.min(Math.max(160,vw-2*margin),Math.max(Math.min(340,vw-2*margin),Math.ceil(rect.width)));
+  const left=Math.max(margin,Math.min(rect.left,vw-width-margin));
+  const top=Math.max(margin,Math.min(rect.top-toolbar,vh-toolbar-100-margin));
+  const maxH=Math.max(150,vh-top-margin);
+  const height=Math.min(maxH,Math.max(toolbar+80,Math.ceil(rect.height)+toolbar));
+  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.7.0');
+  for(const [k,v] of Object.entries({w:width,h:rect.height,maxW:vw-left-margin,maxH,ratio:rect.width/item.image.width}))url.searchParams.set(k,String(v));
+  await OBR.popover.open({id:QUICK_ID,url:url.href,width,height,hidePaper:true,
+    anchorReference:'POSITION',anchorPosition:{left,top},
+    anchorOrigin:{horizontal:'LEFT',vertical:'TOP'},
+    transformOrigin:{horizontal:'LEFT',vertical:'TOP'},
+    disableClickAway:false,marginThreshold:margin});
   return true;
 }

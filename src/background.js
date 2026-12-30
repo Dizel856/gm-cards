@@ -1,7 +1,8 @@
 import OBR from '@owlbear-rodeo/sdk';
 import {KEY,WIDTHS,isGMCard,layoutFor,configFor} from './model.js';
 import {TOOL_ID,MODE_ID,openQuick,nativeWidth,BASE,preflight,toggleNativeVisibility} from './native.js';
-import {measure,domMeasure} from './ui-shared.js';
+import {measure,domMeasure,stateFor,sourceFromItem} from './ui-shared.js';
+import {resizeFromCorner} from './geometry.js';
 import {richToPlain,markdownToRich} from './markdown.js';
 import {createDisplaySync,isEyeHit} from './scene-display.js';
 import {installDraftRecovery} from './quick-draft.js';
@@ -16,17 +17,19 @@ async function fitNativeEdit(id,expected){
     if(!isGMCard(item)||signature(item)!==expected)return;
     const rich=item.text.type==='RICH'?item.text.richText:markdownToRich(item.text.plainText);
     const font=item.text.style.fontSize;
-    const width=nativeWidth(item),p=layoutFor(rich,font,measure,width,domMeasure);
+    const width=nativeWidth(item),state=stateFor(sourceFromItem(item),item.metadata[KEY].color,font,width),p={width:state.width,height:state.nativeHeight};
     if(!p.height)return;
     const conf=configFor(item.metadata[KEY].color,font,rich,p.height,richToPlain(rich),BASE,p.width,width);
-    if(item.image.url===conf.image.url&&item.text.width===p.width&&item.text.height===p.height)return;
+    if(item.image.url===conf.image.url&&item.text.width===p.width&&item.text.height===p.height&&item.metadata[KEY].layout===3)return;
     await preflight(conf.image.url);
     // Re-read before writing: a native editor or another GM may have changed the card.
     const [latest]=await OBR.scene.items.getItems([id]);
     if(!isGMCard(latest)||signature(latest)!==expected||latest.image.url!==item.image.url)return;
+    const dpi=await OBR.scene.grid.getDpi();
     await OBR.scene.items.updateItems([latest],items=>{for(const it of items){
+      if(it.image.width!==p.width||it.image.height!==p.height)it.position=resizeFromCorner(it,p.width,p.height,dpi);
       it.image=conf.image;it.grid={...it.grid,offset:{x:p.width/2,y:p.height/2}};
-      it.text={...it.text,width:p.width,height:p.height};it.metadata={...it.metadata,...conf.metadata};
+      it.text={...it.text,width:p.width,height:p.height};it.metadata={...it.metadata,[KEY]:{...it.metadata[KEY],layout:3}};
     }});
   }catch(e){console.warn('GM Cards fit:',e);}
 }

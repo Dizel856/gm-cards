@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GM Cards · Карточки мастера</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="app.css?v=0.6.0">
+  <link rel="stylesheet" href="app.css?v=0.7.0">
 </head>
 <body>
   <main class="layout">
@@ -13,7 +13,7 @@
       <header class="header">
         <img class="logo" src="icon.svg" alt="">
         <div><h1>GM Cards</h1><p id="statusLine" class="status">Подключение...</p></div>
-        <span class="version">0.6.0</span>
+        <span class="version">0.7.0</span>
       </header>
       <div class="notice" id="notice" role="status" hidden></div>
       <div id="editor">
@@ -23,11 +23,11 @@
           <button id="new" type="button" class="text-button" hidden>Новая</button>
         </div>
         <fieldset class="categories">
-          <legend>Цвет</legend>
+          <legend>Тип карточки</legend>
           <div class="swatches" id="colors"></div>
         </fieldset>
-        <details id="advanced"><summary>Текст и дополнительные настройки</summary>
-        <label class="field" for="body">Текст <span>Визуальный редактор · Ctrl+V</span></label>
+        <details id="advanced"><summary>Текст и размер</summary>
+        <label class="field" for="body">Текст <span>Вставка из ChatGPT</span></label>
         <div id="body" data-placeholder="Вставь текст из ChatGPT или напиши заметку…"></div>
         <div class="controls">
           <label class="font" for="width">Ширина <select id="width"><option value="">Авто</option><option value="560">Компактная</option><option value="800">Средняя</option><option value="1120">Широкая</option><option value="1440">Очень широкая</option></select></label>
@@ -42,7 +42,7 @@
           <button class="primary" type="button" id="save">Добавить карточку</button>
           <button class="danger" type="button" id="remove" hidden>Удалить</button>
         </div>
-        <p class="hint" id="hint">Инструмент GM Cards: перемещение, двойной клик — текст, глазик — доступ игрокам.</p>
+        <p class="hint" id="hint">Двойной клик по карточке — редактирование. Глазик на углу — доступ игрокам.</p>
       </div>
       <div id="restricted" hidden><p>Карточки создаёт только мастер. Переключись на роль GM.</p></div>
     </section>
@@ -52,6 +52,6 @@
       <footer>Перетаскивай карточки за поверхность, а стол — за свободное место. Карточки сохраняются в браузере.</footer>
     </section>
   </main>
-  <script src="app.js?v=0.6.0" defer></script>
+  <script src="app.js?v=0.7.0" defer></script>
 </body>
 </html>

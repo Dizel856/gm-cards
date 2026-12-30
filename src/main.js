@@ -3,7 +3,7 @@ import {paintEye} from './visibility.js';
 import {mountToolbar,focusEnd} from './editor-toolbar.js';
 import {KEY,WIDTH,PADDING,WIDTHS,PALETTES,FONT_SIZE,clamp,isGMCard} from './model.js';
 import {renderRich,stateFor,localRead,localWrite,sourceFromItem} from './ui-shared.js';
-import {createNative,writeExisting,nativeWidth,requireGM,TOOL_ID,changeNativeColor} from './native.js';
+import {createNative,writeExisting,nativeWidth,requireGM,TOOL_ID,setNativeVisibility,changeNativeColor} from './native.js';
 
 const $=id=>document.getElementById(id),body=$('body'),widthSelect=$('width'),visible=$('visible'),save=$('save'),remove=$('remove'),load=$('load'),newBtn=$('new');
 const demo=!OBR.isAvailable,prefKey='gm-cards:preferences:1',demoKey='gm-cards:demo:1';
@@ -120,7 +120,7 @@ function flushAuto(field='text'){
     try{
       await requireGM();const [item]=await OBR.scene.items.getItems([id]);if(!isGMCard(item))return;
       // Visibility alone writes only visibility, so it never replaces newer text.
-      if(field==='visible'&&!dirty){await OBR.scene.items.updateItems([item],items=>{for(const it of items)it.visible=v;});}
+      if(field==='visible'&&!dirty){await setNativeVisibility(id,v);}
       else if(field==='color'&&!dirty){await changeNativeColor(id,col);}
       else{
         const source=dirty?md:sourceFromItem(item),nextColor=field==='color'||dirty?col:item.metadata[KEY].color,nextWidth=field==='width'||dirty?w:nativeWidth(item);

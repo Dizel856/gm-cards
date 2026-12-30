@@ -4,7 +4,7 @@ export const WIDTH=560;
 export const PADDING=22;
 export const FONT_SIZE=22;
 export const WIDTHS=[560,800,1120,1440];
-export const HEIGHTS=[92,120,160,200,250,310,380,460,560,680,820,1000,1240,1540,1940,2460,3200,4200];
+export const HEIGHTS=[92,104,120,140,160,180,200,225,250,280,310,345,380,420,460,510,560,620,680,750,820,910,1000,1120,1240,1390,1540,1740,1940,2200,2460,2800,3200,3700,4200];
 export const PALETTES={
   red:{label:'Бой', full:'Боевые', paper:'#f38b9e',ink:'#32101c', accent:'#a92141', symbol:'⚔'},
   yellow:{label:'Детали', full:'Информация',paper:'#f8e16a',ink:'#302709',accent:'#88700a',symbol:'◆'},
@@ -72,6 +72,6 @@ export function configFor(color,fontSize,rich,height,plain,base,width=WIDTH,manu
     text:{type:'RICH',richText:rich,plainText:plain,width,height,
       style:{padding:PADDING,fontFamily:'Roboto',fontSize,fontWeight:400,textAlign:'LEFT',textAlignVertical:'TOP',fillColor:p.ink,fillOpacity:1,strokeColor:p.paper,strokeOpacity:1,strokeWidth:0,lineHeight:1.38}},
     textItemType:'TEXT',
-    metadata:{[KEY]:{v:1,color,layout:2,manualWidth}},
+    metadata:{[KEY]:{v:1,color,layout:3,manualWidth}},
   };
 }

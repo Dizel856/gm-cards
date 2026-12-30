@@ -1,9 +1,11 @@
 // The shared note is the durable, selectable anchor. All presentation helpers
 // are local-only, locked, and hit-transparent; they never enter the shared scene.
-import OBR,{buildImage,buildText} from '@owlbear-rodeo/sdk';
+import OBR,{buildImage,buildText,buildShape} from '@owlbear-rodeo/sdk';
 import {KEY,PALETTES,isGMCard,PADDING,FONT_SIZE} from './model.js';
 import {BASE} from './native.js';
-import {sourceFromItem} from './ui-shared.js';
+import {sourceFromItem,measure} from './ui-shared.js';
+import {cardLayout} from './card-layout.js';
+import {cardWorldPoint} from './geometry.js';
 import {decodeRich} from './rich-source.js';
 import {toNativeRich,richToPlain} from './markdown.js';
 
@@ -31,7 +33,7 @@ export function isEyeHit(item,point,dpi){
 }
 function identity(item,kind,layer,position=item.position){
   return x=>x.name('GM Cards · '+kind).position(position).rotation(item.rotation).scale(item.scale)
-    .layer(layer).zIndex(item.zIndex+({paper:1,text:2,eye:3}[kind]||1)*.01)
+    .layer(layer).zIndex(item.zIndex+(kind==='eye'?4:kind.startsWith('text')?3:kind.startsWith('cell')?2:1)*.01)
     .visible(true).locked(true).disableHit(true).disableAutoZIndex(true)
     .attachedTo(item.id).disableAttachmentBehavior(['VISIBLE','LOCKED','COPY'])
     .metadata({[DISPLAY_KEY]:{id:item.id,kind}});
@@ -43,18 +45,30 @@ function displayFor(item,gm,dpi){
   // The original is still fully interactive. The opaque, text-free local
   // mirror replaces its translucent (or blank) native presentation.
   const paper=identity(item,'paper',item.layer)(buildImage(item.image,item.grid)).build();
-  const rich=toNativeRich(decodeRich(sourceFromItem(item))),plain=richToPlain(rich);
-  const font=item.text?.style?.fontSize||FONT_SIZE;
-  const hasRich=rich.some(n=>n.type!=='paragraph'||n.children?.some(c=>c.bold||c.italic||c.underline||!('text' in c)));
-  const textWidth=Math.max(1,w*f),textHeight=Math.max(1,h*f);
-  const pos=centerOffset(item,w/2-offset.x,h/2-offset.y,dpi);
-  const text=identity(item,'text','TEXT',pos)(buildText()).text({
-    type:hasRich?'RICH':'PLAIN',richText:rich,plainText:plain,width:textWidth,height:textHeight,
-    style:{fontFamily:'Roboto',fontWeight:400,fontSize:font*f,lineHeight:1.38,
-      textAlign:'LEFT',textAlignVertical:'TOP',padding:PADDING*f,
-      fillColor:p.ink,fillOpacity:1,strokeColor:p.ink,strokeOpacity:0,strokeWidth:0}
-  }).build();
-  const result=[paper,text];
+  const rich=decodeRich(sourceFromItem(item)),font=item.text?.style?.fontSize||FONT_SIZE;
+  const layout=cardLayout(rich,w,font,measure),result=[paper];
+  const style=(size,bold=false)=>({fontFamily:'Roboto',fontWeight:bold?700:400,fontSize:size*f,lineHeight:1.38,
+    textAlign:'LEFT',textAlignVertical:'TOP',padding:0,fillColor:p.ink,fillOpacity:1,strokeColor:p.ink,strokeOpacity:0,strokeWidth:0});
+  // Very large legacy notes keep a single safe fallback rather than thousands of local objects.
+  if(layout.runs.length+layout.cells.length>320){
+    const native=toNativeRich(rich);
+    result.push(identity(item,'text:0','TEXT',cardWorldPoint(item,PADDING,PADDING,dpi))(buildText()).text({
+      type:'RICH',richText:native,plainText:richToPlain(native),width:(w-PADDING*2)*f,height:Math.max(1,h-PADDING*2)*f,style:style(font)
+    }).build());
+  }else{
+    layout.cells.forEach((c,i)=>{
+      result.push(identity(item,'cell:'+i,'TEXT',cardWorldPoint(item,c.x+c.w/2,c.y+c.h/2,dpi))(buildShape())
+        .shapeType('RECTANGLE').width(c.w*f).height(c.h*f).fillColor(p.ink).fillOpacity(c.header ? .12 : c.alt ? .045 : 0)
+        .strokeColor(p.ink).strokeOpacity(.32).strokeWidth(Math.max(.5,f)).build());
+    });
+    layout.runs.forEach((r,i)=>{
+      const leaf={text:r.text,...(r.bold?{bold:true}:{}),...(r.italic?{italic:true}:{}),...(r.underline?{underline:true}:{})};
+      result.push(identity(item,'text:'+i,'TEXT',cardWorldPoint(item,r.x,r.y,dpi))(buildText()).text({
+        type:r.italic||r.underline?'RICH':'PLAIN',richText:[{type:'paragraph',children:[leaf]}],plainText:r.text,
+        width:Math.max(1,(r.width+r.size*.65)*f),height:Math.ceil(r.size*1.4*f),style:style(r.size,r.bold)
+      }).build());
+    });
+  }
   if(gm){
     const c=eyeCenter(item),image={url:new URL('cards/'+(item.visible?'toggle-eye.png':'toggle-eye-off.png'),BASE).href,width:64,height:64,mime:'image/png'};
     const grid={dpi:(item.grid?.dpi||160)*64/eyeSize,offset:{x:32,y:32}};
@@ -63,7 +77,7 @@ function displayFor(item,gm,dpi){
   return result;
 }
 const key=i=>{const x=i.metadata?.[DISPLAY_KEY];return x?.id&&x?.kind?x.id+':'+x.kind:null;};
-const fields=['name','position','rotation','scale','layer','zIndex','visible','locked','disableHit','disableAutoZIndex','attachedTo','disableAttachmentBehavior','metadata','image','grid','text','textItemType'];
+const fields=['name','position','rotation','scale','layer','zIndex','visible','locked','disableHit','disableAutoZIndex','attachedTo','disableAttachmentBehavior','metadata','image','grid','text','textItemType','width','height','shapeType','style'];
 // Coalesce movement and edits to a single local-scene reconciliation.
 export function createDisplaySync(){
   let queued=null,running=false,closed=false;
