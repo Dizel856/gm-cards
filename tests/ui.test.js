@@ -16,25 +16,30 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
   w.HTMLCanvasElement.prototype.getContext=()=>({measureText:s=>({width:s.length*13}),font:''});
   w.confirm=()=>true;
   w.Image=class{set src(v){this.url=v;w.setTimeout(()=>this.onload?.(),0);}};
-  const records=JSON.parse(JSON.stringify(seed)),requests=[],reply=(id,data)=>w.dispatchEvent(new w.MessageEvent('message',{origin,data:{id,data}}));
+  const records=JSON.parse(JSON.stringify(seed)),localRecords=[],requests=[],reply=(id,data)=>w.dispatchEvent(new w.MessageEvent('message',{origin,data:{id,data}}));
   let selection=[];
   w.postMessage=(message)=>{
     requests.push(message);
     let data={};const m=message.data;
     switch(message.id){
-      case 'OBR_TOOL_ACTIVATE':case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_POPOVER_OPEN':case 'OBR_POPOVER_CLOSE':break;
+      case 'OBR_TOOL_ACTIVATE':case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_POPOVER_OPEN':case 'OBR_POPOVER_CLOSE':case 'OBR_BROADCAST_SEND_MESSAGE':break;
       case 'OBR_PLAYER_GET_ROLE':data={role:isGM?'GM':'PLAYER'};break;
       case 'OBR_SCENE_IS_READY':data={ready:true};break;
+      case 'OBR_SCENE_GRID_GET_DPI':data={dpi:160};break;
       case 'OBR_PLAYER_GET_SELECTION':data={selection};break;
       case 'OBR_VIEWPORT_GET_WIDTH':data={width:1000};break;
       case 'OBR_VIEWPORT_GET_HEIGHT':data={height:800};break;
       case 'OBR_VIEWPORT_TRANSFORM_POINT':case 'OBR_VIEWPORT_INVERSE_TRANSFORM_POINT':data={point:m.point};break;
       case 'OBR_SCENE_ITEMS_ADD_ITEMS':records.push(...m.items);break;
+      case 'OBR_SCENE_LOCAL_ADD_ITEMS':localRecords.push(...m.items);break;
+      case 'OBR_SCENE_LOCAL_GET_ALL_ITEMS':case 'OBR_SCENE_LOCAL_GET_ITEMS':data={items:m.ids?localRecords.filter(r=>m.ids.includes(r.id)):localRecords};break;
+      case 'OBR_SCENE_LOCAL_UPDATE_ITEMS':for(const u of m.updates)Object.assign(localRecords.find(r=>r.id===u.id),u);break;
+      case 'OBR_SCENE_LOCAL_DELETE_ITEMS':for(const id of m.ids){const i=localRecords.findIndex(r=>r.id===id);if(i>=0)localRecords.splice(i,1);}break;
       case 'OBR_PLAYER_SELECT':selection=m.items;break;
       case 'OBR_SCENE_ITEMS_GET_ALL_ITEMS':case 'OBR_SCENE_ITEMS_GET_ITEMS':data={items:m.ids?records.filter(r=>m.ids.includes(r.id)):records};break;
       case 'OBR_SCENE_ITEMS_UPDATE_ITEMS':for(const u of m.updates)Object.assign(records.find(r=>r.id===u.id),u);break;
       case 'OBR_SCENE_ITEMS_DELETE_ITEMS':for(const id of m.ids){const i=records.findIndex(r=>r.id===id);if(i>=0)records.splice(i,1);}break;
-      case 'OBR_SCENE_READY_SUBSCRIBE':case 'OBR_PLAYER_SUBSCRIBE':case 'OBR_SCENE_ITEMS_SUBSCRIBE':return;
+      case 'OBR_SCENE_READY_SUBSCRIBE':case 'OBR_PLAYER_SUBSCRIBE':case 'OBR_SCENE_ITEMS_SUBSCRIBE':case 'OBR_SCENE_GRID_SUBSCRIBE':case 'OBR_BROADCAST_SUBSCRIBE':return;
       default:throw Error('Unexpected SDK message '+message.id);
     }
     w.setTimeout(()=>reply(message.id+'_RESPONSE'+message.nonce,data),0);
@@ -43,7 +48,7 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
   if(native)reply('OBR_READY',{ref:'test-ref',userId:'gm-id'});
   const $=id=>doc.getElementById(id);
   const input=md=>{$('body').value=md;$('body').dispatchEvent(new w.Event('input',{bubbles:true}));};
-  return {dom,w,$,input,records,requests,errors,doc,reply};
+  return {dom,w,$,input,records,localRecords,requests,errors,doc,reply};
 }
 test('Standalone: pasted markdown, four colors, create, edit, save on reload, delete',async()=>{
   const one=setup();
@@ -75,7 +80,7 @@ test('Standalone: pasted markdown, four colors, create, edit, save on reload, de
 test('Native SDK integration via simulated Owlbear message bus: create, preserve placement on edit, visibility and delete',async()=>{
   const h=setup({native:true});
   try{
-    await wait(()=>h.$('statusLine').textContent.includes('Подключено'));
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
     h.input('**Гаррет**\n\n- Раны: 4');
     h.$('save').click();
     await wait(()=>h.records.length===1 && h.$('formTitle').textContent.includes('Настройки')&&!h.$('save').disabled);
@@ -159,7 +164,7 @@ test('Resize handle widens without changing font; corner changes font and dimens
 
 test('Owlbear toolbar mode registers and double-click opens an anchored quick editor',async()=>{
   const h=setup({native:true});let seed;
-  try{await wait(()=>h.$('statusLine').textContent.includes('Подключено'));h.$('save').click();await wait(()=>h.records.length===1);seed=h.records;}
+  try{await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);h.$('save').click();await wait(()=>h.records.length===1);seed=h.records;}
   finally{h.dom.window.close();}
   const bg=setup({native:true,page:'background',seed});
   try{
@@ -168,7 +173,7 @@ test('Owlbear toolbar mode registers and double-click opens an anchored quick ed
     bg.reply('OBR_TOOL_MODE_EVENT_TOOL_DOUBLE_CLICK',{id:'club.gm-cards/tool/edit',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/edit',metadata:{}},event:{pointerPosition:{x:400,y:300},target:bg.records[0]}});
     await wait(()=>bg.requests.some(r=>r.id==='OBR_POPOVER_OPEN'));
     const pop=bg.requests.find(r=>r.id==='OBR_POPOVER_OPEN').data;
-    assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,400);
+    assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,400);assert.equal(pop.disableClickAway,false);
     const oldHeight=bg.records[0].image.height;
     bg.records[0].text.richText=[{type:'paragraph',children:[{text:'Длинный текст '.repeat(300)}]}];
     bg.records[0].text.plainText='Длинный текст '.repeat(300);
@@ -263,7 +268,7 @@ test('All eight resize directions; west and north preserve opposite edge, corner
 test('Native table fallback is valid SDK rich text, can be restored in quick editor',async()=>{
   const h=setup({native:true});let seed,storage;
   try{
-    await wait(()=>h.$('statusLine').textContent.includes('Подключено'));
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
     h.input('| Товар | Цена |\n| --- | --- |\n| <big>Меч</big> | 5 |');
     h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
     const item=h.records[0];assert(item.text.richText.every(n=>n.type==='paragraph'));
@@ -291,7 +296,7 @@ test('Instant color/visibility, direct eye control and persisted settings',async
 });
 test('Native scene selection changes automatically populate the side panel',async()=>{
   const h=setup({native:true});try{
-    await wait(()=>h.$('statusLine').textContent.includes('Подключено'));
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
     h.input('Первый');h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
     h.$('new').click();h.input('Второй');h.doc.querySelector('[data-color="yellow"]').click();h.$('save').click();await wait(()=>h.records.length===2&&!h.$('save').disabled);
     h.reply('OBR_PLAYER_EVENT_CHANGE',{player:{role:'GM',selection:[h.records[0].id]}});
@@ -313,4 +318,50 @@ test('Legacy v0.3 Markdown migrates visually and keeps literal text on reload',a
     storage=Object.fromEntries(Object.keys(h.w.localStorage).map(k=>[k,h.w.localStorage.getItem(k)]));
   }finally{h.dom.window.close();}
   const q=setup({storage});try{assert.equal(q.doc.querySelector('.card-content td').textContent,'Меч | особый **');assert.equal(q.doc.querySelector('.card-content table').rows[1].cells.length,2);}finally{q.dom.window.close();}
+});
+
+test('GM has opaque local paper, independent visible text and a click-through eye for hidden cards; player never receives hidden displays',async()=>{
+  const h=setup({native:true});let seed;
+  try{await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);h.input('**Секрет мастера**');h.$('save').click();await wait(()=>h.records.length===1);seed=JSON.parse(JSON.stringify(h.records));}finally{h.dom.window.close();}
+  const bg=setup({native:true,page:'background',seed});
+  const player=setup({native:true,page:'background',seed,isGM:false});
+  try{
+    await wait(()=>bg.localRecords.length===3);
+    await wait(()=>player.requests.some(r=>r.id==='OBR_SCENE_LOCAL_GET_ALL_ITEMS'));
+    const paper=bg.localRecords.find(x=>x.metadata['club.gm-cards/display'].kind==='paper'),text=bg.localRecords.find(x=>x.type==='TEXT'),eye=bg.localRecords.find(x=>x.metadata['club.gm-cards/display'].kind==='eye');
+    assert(paper.visible&&paper.locked&&paper.disableHit);assert(paper.disableAttachmentBehavior.includes('VISIBLE'));
+    assert.equal(paper.attachedTo,seed[0].id);
+    assert.equal(text.text.plainText,'Секрет мастера');assert.equal(text.text.richText[0].children[0].bold,true);assert.equal(text.text.style.fillOpacity,1);
+    assert.equal(bg.records.length,1);assert.equal(bg.records[0].visible,false);assert.equal(player.localRecords.length,0);
+    assert(!player.requests.some(r=>r.id==='OBR_TOOL_CREATE'));
+    const mode=bg.requests.find(r=>r.id==='OBR_TOOL_MODE_CREATE').data;
+    assert.deepEqual(JSON.parse(JSON.stringify(mode.mode?.preventDrag??mode.preventDrag)),{roles:['GM']});
+    bg.reply('OBR_TOOL_MODE_EVENT_TOOL_CLICK',{id:'club.gm-cards/tool/edit',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/edit',metadata:{}},event:{pointerPosition:eye.position,target:bg.records[0]}});
+    await wait(()=>bg.records[0].visible===true);
+    player.records[0].visible=true;player.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:player.records});
+    await wait(()=>player.localRecords.length===2);
+    assert(player.localRecords.some(x=>x.type==='TEXT'&&x.text.plainText==='Секрет мастера'));
+    player.records[0].visible=false;player.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:player.records});
+    await wait(()=>player.localRecords.length===0);
+    bg.records[0].position={x:800,y:900};bg.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:bg.records});
+    await wait(()=>bg.localRecords.find(x=>x.metadata['club.gm-cards/display'].kind==='paper').position.x===800);
+    bg.records.splice(0,1);bg.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:bg.records});
+    await wait(()=>bg.localRecords.length===0);
+  }finally{bg.dom.window.close();player.dom.window.close();}
+});
+test('Outside click closes the popover and the background saves its newest draft after the editor frame is gone',async()=>{
+  const h=setup({native:true});let seed;
+  try{await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);h.$('save').click();await wait(()=>h.records.length===1);seed=JSON.parse(JSON.stringify(h.records));}finally{h.dom.window.close();}
+  const quick=setup({native:true,page:'quick',seed,cardId:seed[0].id});
+  let storage;
+  try{
+    await wait(()=>!quick.$('quickText').disabled);
+    quick.$('quickText').value='Последняя строка перед кликом';quick.$('quickText').dispatchEvent(new quick.w.Event('input',{bubbles:true}));
+    storage=Object.fromEntries(Object.keys(quick.w.localStorage).map(k=>[k,quick.w.localStorage.getItem(k)]));
+    assert(Object.keys(storage).some(k=>k.startsWith('gm-cards:quick-draft:1:')));
+    assert(quick.requests.some(r=>r.id==='OBR_BROADCAST_SEND_MESSAGE'&&r.data.options.destination==='LOCAL'));
+  }finally{quick.dom.window.close();}
+  const bg=setup({native:true,page:'background',seed,storage});
+  try{await wait(()=>bg.records[0].text.plainText==='Последняя строка перед кликом');assert(!bg.w.localStorage.getItem('gm-cards:quick-draft:1:'+seed[0].id));
+  }finally{bg.dom.window.close();}
 });

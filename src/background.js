@@ -3,6 +3,8 @@ import {KEY,WIDTHS,isGMCard,layoutFor,configFor} from './model.js';
 import {TOOL_ID,MODE_ID,openQuick,nativeWidth,BASE,preflight,toggleNativeVisibility} from './native.js';
 import {measure,domMeasure} from './ui-shared.js';
 import {richToPlain,markdownToRich} from './markdown.js';
+import {createDisplaySync,isEyeHit} from './scene-display.js';
+import {installDraftRecovery} from './quick-draft.js';
 const icon=new URL('icon.svg',BASE).href;
 const previous=new Map(),timers=new Map();
 const signature=i=>JSON.stringify([i.text.type,i.text.type==='RICH'?i.text.richText:i.text.plainText,i.text.style.fontSize]);
@@ -41,25 +43,67 @@ function track(items){
   }
   for(const id of previous.keys())if(!seen.has(id)){previous.delete(id);clearTimeout(timers.get(id));timers.delete(id);}
 }
-OBR.onReady(async()=>{
-  if(await OBR.player.getRole()!=='GM')return;
+const display=createDisplaySync();
+let gm=false,gridDpi=160,sceneItems=[],registered=false,working=false,lastEye={id:null,at:0};
+function sync(items){sceneItems=items;display.sync(items,gm,gridDpi);if(gm)track(items);}
+function eyeTarget(e){
+  if(isGMCard(e.target))return isEyeHit(e.target,e.pointerPosition,gridDpi)?e.target:null;
+  if(e.target)return null;
+  return sceneItems.filter(i=>isEyeHit(i,e.pointerPosition,gridDpi)).sort((a,b)=>b.zIndex-a.zIndex)[0]??null;
+}
+async function registerGM(){
+  if(registered)return;registered=true;
   try{
-    await OBR.tool.create({id:TOOL_ID,icons:[{icon,label:'GM Cards · двойной клик',filter:{roles:['GM']}}],defaultMode:MODE_ID});
-    await OBR.tool.createMode({id:MODE_ID,icons:[{icon,label:'Редактировать карточку двойным кликом',filter:{activeTools:[TOOL_ID],roles:['GM']}}],
+    await OBR.tool.create({id:TOOL_ID,icons:[{icon,label:'GM Cards · движение и двойной клик',filter:{roles:['GM']}}],defaultMode:MODE_ID});
+    await OBR.tool.createMode({id:MODE_ID,icons:[{icon,label:'Переместить, открыть редактор или нажать глазик',filter:{activeTools:[TOOL_ID],roles:['GM']}}],
+      // Returning true for this filter delegates drag to Owlbear's native
+      // Move tool instead of consuming the drag with a custom mode.
+      preventDrag:{roles:['GM']},
+      async onToolClick(_,e){
+        if(!gm||e.transformer)return true;
+        const item=eyeTarget(e);if(!item)return true;
+        if(lastEye.id===item.id&&Date.now()-lastEye.at<300)return false;
+        lastEye={id:item.id,at:Date.now()};
+        try{await toggleNativeVisibility(item.id);await OBR.player.select([item.id],true);}catch(error){notifyError(error);}
+        return false;
+      },
       async onToolDoubleClick(_,e){
-        if(!isGMCard(e.target))return true;
+        if(!gm||!isGMCard(e.target))return true;
+        if(eyeTarget(e))return false;
         try{await openQuick(e.target,e.pointerPosition);}catch(error){notifyError(error);}
         return false;
       }});
   }catch(e){notifyError(e);}
   try{
     await OBR.contextMenu.create({id:'club.gm-cards/quick-menu',icons:[{icon,label:'GM Cards · текст',filter:{min:1,max:1,roles:['GM'],every:[{key:['metadata',KEY,'v'],value:1}]}}],
-      onClick(context){const item=context.items[0];if(isGMCard(item))openQuick(item,context.selectionBounds.center).catch(notifyError);}});
+      onClick(context){const item=context.items[0];if(gm&&isGMCard(item))openQuick(item,context.selectionBounds.center).catch(notifyError);}});
   }catch(e){notifyError(e);}
   try{
     await OBR.contextMenu.create({id:'club.gm-cards/visibility',icons:[false,true].map(visible=>({icon:new URL(visible?'eye.svg':'eye-off.svg',BASE).href,label:visible?'Скрыть карточку от игроков':'Показать карточку игрокам',filter:{min:1,max:1,roles:['GM'],every:[{key:['metadata',KEY,'v'],value:1},{key:'visible',value:visible}]}})),
-      onClick(context){const item=context.items[0];if(isGMCard(item))toggleNativeVisibility(item.id).catch(notifyError);}});
+      onClick(context){const item=context.items[0];if(gm&&isGMCard(item))toggleNativeVisibility(item.id).catch(notifyError);}});
   }catch(e){notifyError(e);}
-  async function init(){previous.clear();for(const timer of timers.values())clearTimeout(timer);timers.clear();if(await OBR.scene.isReady())track(await OBR.scene.items.getItems());}
-  try{await init();OBR.scene.items.onChange(track);OBR.scene.onReadyChange(()=>init().catch(console.warn));}catch(e){console.warn(e);}
+}
+OBR.onReady(async()=>{
+  gm=await OBR.player.getRole()==='GM';
+  const drafts=installDraftRecovery();
+  async function init(){
+    previous.clear();for(const timer of timers.values())clearTimeout(timer);timers.clear();drafts.reset();
+    if(!await OBR.scene.isReady()){sceneItems=[];return;}
+    gridDpi=await OBR.scene.grid.getDpi();
+    const items=await OBR.scene.items.getItems();
+    sync(items);if(gm)drafts.recover(items);
+  }
+  try{
+    if(gm)await registerGM();
+    OBR.scene.items.onChange(sync);
+    OBR.scene.onReadyChange(()=>init().catch(console.warn));
+    OBR.scene.grid.onChange(grid=>{if(grid.dpi&&grid.dpi!==gridDpi){gridDpi=grid.dpi;display.sync(sceneItems,gm,gridDpi);}});
+    OBR.player.onChange(player=>{
+      const next=player.role==='GM';if(gm===next)return;gm=next;
+      if(gm){registerGM().catch(console.warn);drafts.recover(sceneItems);}
+      else drafts.reset();
+      display.sync(sceneItems,gm,gridDpi);
+    });
+    await init();
+  }catch(e){console.warn(e);}
 });

@@ -66,11 +66,11 @@ export async function openQuick(item,point){
   if(!isGMCard(item))return false;
   await requireGM();
   const pos=await OBR.viewport.transformPoint(point??item.position);
-  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);
+  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.6.0');
   await OBR.popover.open({id:QUICK_ID,url:url.href,width:460,height:440,
     anchorReference:'POSITION',anchorPosition:{left:pos.x,top:pos.y},
     anchorOrigin:{horizontal:'CENTER',vertical:'CENTER'},
     transformOrigin:{horizontal:'CENTER',vertical:'CENTER'},
-    disableClickAway:true,marginThreshold:12});
+    disableClickAway:false,marginThreshold:12});
   return true;
 }

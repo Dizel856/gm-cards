@@ -39,3 +39,14 @@ for key,(bg,accent) in palettes.items():
             d.ellipse((cx-19,cy-19,cx+19,cy+19),outline=watermark,width=5)
             d.polygon([(cx,cy-12),(cx+12,cy),(cx,cy+12),(cx-12,cy)],fill=watermark)
         im.save(dest/(f'{key}-{h}.png' if old else f'{key}-{W}x{h}.png'),optimize=True)
+
+# On-card visibility controls. Not part of the card background (only the GM
+# receives these local presentation items).
+for shown in (True,False):
+    im=Image.new('RGBA',(128,128),(0,0,0,0)); d=ImageDraw.Draw(im)
+    d.rounded_rectangle((4,4,124,124),radius=35,fill=(35,25,52,240),outline=(231,218,255,255),width=5)
+    d.arc((24,43,104,87),195,345,fill=(255,255,255,255),width=6)
+    d.arc((24,43,104,87),15,165,fill=(255,255,255,255),width=6)
+    d.ellipse((52,53,76,77),outline=(255,255,255,255),width=6)
+    if not shown: d.line((26,25,102,103),fill=(255,255,255,255),width=8)
+    im.resize((64,64),Image.Resampling.LANCZOS).save(dest/('toggle-eye.png' if shown else 'toggle-eye-off.png'),optimize=True)

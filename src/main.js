@@ -134,9 +134,8 @@ function flushAuto(field='text'){
 async function nativeSave(state,md){
   {
     const id=await createNative(state,md,visible.checked);editing=id;
-    notice('Карточка на сцене. Двойной клик инструментом GM Cards — текст.');
-    // Keep native move/resize behavior; if activation is not available, the GM
-    // can select the GM Cards tool in the toolbar or use the context-menu button.
+    notice('Карточка на сцене. Перетащи её или дважды кликни для текста.');
+    // The GM Cards mode delegates drags to Owlbear's native move tool.
     try{await OBR.tool.activateTool(TOOL_ID);}catch{}
   }
 }
