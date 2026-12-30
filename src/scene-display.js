@@ -3,7 +3,7 @@
 import OBR,{buildImage,buildText,buildShape} from '@owlbear-rodeo/sdk';
 import {KEY,PALETTES,isGMCard,PADDING,FONT_SIZE} from './model.js';
 import {BASE} from './native.js';
-import {sourceFromItem,measure} from './ui-shared.js';
+import {sourceFromItem,measureScene} from './ui-shared.js';
 import {cardLayout} from './card-layout.js';
 import {cardWorldPoint} from './geometry.js';
 import {decodeRich} from './rich-source.js';
@@ -41,12 +41,11 @@ function identity(item,kind,layer,position=item.position){
 function displayFor(item,gm,dpi){
   if(!gm&&!item.visible)return [];
   const p=PALETTES[item.metadata[KEY].color],f=ratio(item,dpi),w=item.image.width,h=item.image.height;
-  const offset=item.grid?.offset??{x:w/2,y:h/2};
   // The original is still fully interactive. The opaque, text-free local
   // mirror replaces its translucent (or blank) native presentation.
   const paper=identity(item,'paper',item.layer)(buildImage(item.image,item.grid)).build();
   const rich=decodeRich(sourceFromItem(item)),font=item.text?.style?.fontSize||FONT_SIZE;
-  const layout=cardLayout(rich,w,font,measure),result=[paper];
+  const layout=cardLayout(rich,w,font,measureScene),result=[paper];
   const style=(size,bold=false)=>({fontFamily:'Roboto',fontWeight:bold?700:400,fontSize:size*f,lineHeight:1.38,
     textAlign:'LEFT',textAlignVertical:'TOP',padding:0,fillColor:p.ink,fillOpacity:1,strokeColor:p.ink,strokeOpacity:0,strokeWidth:0});
   // Very large legacy notes keep a single safe fallback rather than thousands of local objects.
@@ -56,8 +55,9 @@ function displayFor(item,gm,dpi){
       type:'RICH',richText:native,plainText:richToPlain(native),width:(w-PADDING*2)*f,height:Math.max(1,h-PADDING*2)*f,style:style(font)
     }).build());
   }else{
+    // Owlbear rectangles and text both use their upper-left origin.
     layout.cells.forEach((c,i)=>{
-      result.push(identity(item,'cell:'+i,'TEXT',cardWorldPoint(item,c.x+c.w/2,c.y+c.h/2,dpi))(buildShape())
+      result.push(identity(item,'cell:'+i,'TEXT',cardWorldPoint(item,c.x,c.y,dpi))(buildShape())
         .shapeType('RECTANGLE').width(c.w*f).height(c.h*f).fillColor(p.ink).fillOpacity(c.header ? .12 : c.alt ? .045 : 0)
         .strokeColor(p.ink).strokeOpacity(.32).strokeWidth(Math.max(.5,f)).build());
     });
@@ -65,7 +65,9 @@ function displayFor(item,gm,dpi){
       const leaf={text:r.text,...(r.bold?{bold:true}:{}),...(r.italic?{italic:true}:{}),...(r.underline?{underline:true}:{})};
       result.push(identity(item,'text:'+i,'TEXT',cardWorldPoint(item,r.x,r.y,dpi))(buildText()).text({
         type:r.italic||r.underline?'RICH':'PLAIN',richText:[{type:'paragraph',children:[leaf]}],plainText:r.text,
-        width:Math.max(1,(r.width+r.size*.65)*f),height:Math.ceil(r.size*1.4*f),style:style(r.size,r.bold)
+        // Each run is already a single wrapped line. AUTO prevents Owlbear
+        // from wrapping it again using slightly different font metrics.
+        width:'AUTO',height:'AUTO',style:style(r.size,r.bold)
       }).build());
     });
   }

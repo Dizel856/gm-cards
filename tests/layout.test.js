@@ -27,3 +27,21 @@ test('Preserve top-left when resizing under nonuniform scale, rotation and non-d
   const rect=await screenRect(next,200,async p=>({x:p.x*.5+300,y:p.y*.5+200}));
   assert(rect.width>0&&rect.height>0);
 });
+
+test('Run width is measured as a whole, and very narrow cells still contain graphemes',()=>{
+  // Simulate non-additive glyph spacing and ligatures unlike the old stub.
+  const kerning=(s,size,bold)=>Array.from(s).length*size*.52-(s.match(/AV/g)||[]).length*size*.07;
+  const rich=markdownToRich('AV'.repeat(180));
+  const p=cardLayout(rich,560,22,kerning);
+  assert.equal(p.runs.map(r=>r.text).join(''),'AV'.repeat(180));
+  for(const run of p.runs){
+    assert(Math.abs(run.width-kerning(run.text,run.size,run.bold))<.001);
+    assert(run.x+run.width<=538+.001);
+  }
+  const r=[{type:'table',children:[{children:Array.from({length:40},()=>({children:[{text:'Ж'}]}))}]}];
+  const q=cardLayout(r,560,22,kerning);
+  for(let i=0;i<q.runs.length;i++){
+    const c=q.cells[i],run=q.runs[i];
+    assert(run.x>=c.x&&run.x+run.width<=c.x+c.w+.001);
+  }
+});

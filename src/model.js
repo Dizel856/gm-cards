@@ -1,5 +1,6 @@
 import {sizeFactor} from './rich-source.js';
 export const KEY='club.gm-cards/v1';
+export const SCENE_LAYOUT=4;
 export const WIDTH=560;
 export const PADDING=22;
 export const FONT_SIZE=22;
@@ -72,6 +73,6 @@ export function configFor(color,fontSize,rich,height,plain,base,width=WIDTH,manu
     text:{type:'RICH',richText:rich,plainText:plain,width,height,
       style:{padding:PADDING,fontFamily:'Roboto',fontSize,fontWeight:400,textAlign:'LEFT',textAlignVertical:'TOP',fillColor:p.ink,fillOpacity:1,strokeColor:p.paper,strokeOpacity:1,strokeWidth:0,lineHeight:1.38}},
     textItemType:'TEXT',
-    metadata:{[KEY]:{v:1,color,layout:3,manualWidth}},
+    metadata:{[KEY]:{v:1,color,layout:SCENE_LAYOUT,manualWidth}},
   };
 }

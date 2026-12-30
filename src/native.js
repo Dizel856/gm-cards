@@ -85,7 +85,7 @@ export async function openQuick(item,point){
   const top=Math.max(margin,Math.min(rect.top-toolbar,vh-toolbar-100-margin));
   const maxH=Math.max(150,vh-top-margin);
   const height=Math.min(maxH,Math.max(toolbar+80,Math.ceil(rect.height)+toolbar));
-  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.7.0');
+  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.7.1');
   for(const [k,v] of Object.entries({w:width,h:rect.height,maxW:vw-left-margin,maxH,ratio:rect.width/item.image.width}))url.searchParams.set(k,String(v));
   await OBR.popover.open({id:QUICK_ID,url:url.href,width,height,hidePaper:true,
     anchorReference:'POSITION',anchorPosition:{left,top},

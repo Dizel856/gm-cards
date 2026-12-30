@@ -384,11 +384,55 @@ test('Scene rich table renders inside paper as separate actual cells and sized t
     const tags=bg.localRecords.filter(x=>x.type==='TEXT');
     assert(tags.some(x=>x.text.plainText==='Лавка'&&x.text.style.fontSize>note.text.style.fontSize));
     assert(tags.some(x=>x.text.plainText==='15 зм'));assert(tags.every(x=>!x.text.plainText.includes('|')));
+    const localPoint=t=>({x:(t.position.y-note.position.y)/note.scale.x+note.grid.offset.x,
+      y:-(t.position.x-note.position.x)/note.scale.y+note.grid.offset.y});
+    const cells=bg.localRecords.filter(x=>x.type==='SHAPE').map(t=>({...localPoint(t),w:t.width,h:t.height}));
+    // The host draws a rectangle FROM its position, not around it.
+    assert(Math.abs(cells[0].x-22)<.001);
+    assert(Math.abs(cells[0].x+cells[0].w-cells[1].x)<.001);
+    assert(Math.abs(cells[0].y+cells[0].h-cells[2].y)<.001);
+    assert(cells.every(c=>c.x+c.w<=note.image.width-22+.001&&c.y+c.h<=note.image.height-22+.001));
+    for(const [i,label] of ['Товар','Цена','Меч','15 зм'].entries()){
+      const text=tags.find(x=>x.text.plainText===label),point=localPoint(text),cell=cells[i];
+      assert(point.x>=cell.x&&point.x<cell.x+cell.w&&point.y>=cell.y&&point.y<cell.y+cell.h,label+' is inside its own cell');
+      assert.equal(text.text.width,'AUTO');assert.equal(text.text.height,'AUTO');
+    }
     for(const t of tags){
       const px=(t.position.y-note.position.y)/note.scale.x+note.grid.offset.x;
       const py=-(t.position.x-note.position.x)/note.scale.y+note.grid.offset.y;
       assert(px>=21&&px<note.image.width-10,'text origin is inside the paper horizontally');
       assert(py>=20&&py<note.image.height-5,'text origin is inside the paper vertically');
+    }
+  }finally{bg.dom.window.close();}
+});
+
+test('Long unbroken text and wide tables retain exact host-space bounds after save and scene reload',async()=>{
+  let seed,storage;
+  const long='Текст'.repeat(140),header=Array.from({length:10},(_,i)=>i===0?'Товар':i===9?'Цена':'');
+  const row=Array.from({length:10},(_,i)=>i===0?'Название':i===9?'0':'');
+  const asRow=a=>'| '+a.join(' | ')+' |';
+  const table=[asRow(header),asRow(header.map(()=> '---')),asRow(row),asRow(row.map(()=>'')),asRow(row)].join('\n');
+  const h=setup({native:true});
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.input(long+'\n\n'+table);h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    seed=JSON.parse(JSON.stringify(h.records));storage=Object.fromEntries(Object.keys(h.w.localStorage).map(k=>[k,h.w.localStorage.getItem(k)]));
+  }finally{h.dom.window.close();}
+  seed[0].position={x:900,y:900};seed[0].scale={x:.64,y:.78};
+  const bg=setup({native:true,page:'background',seed,storage});
+  try{
+    await wait(()=>bg.localRecords.filter(x=>x.type==='SHAPE').length===40);
+    const n=bg.records[0],local=t=>({x:(t.position.x-n.position.x)/n.scale.x+n.grid.offset.x,y:(t.position.y-n.position.y)/n.scale.y+n.grid.offset.y});
+    const cells=bg.localRecords.filter(t=>t.type==='SHAPE').map(t=>({...local(t),w:t.width,h:t.height}));
+    const tags=bg.localRecords.filter(t=>t.type==='TEXT');
+    assert.equal(tags.filter(t=>local(t).y<cells[0].y).map(t=>t.text.plainText).join(''),long);
+    assert(tags.every(t=>t.text.width==='AUTO'&&t.text.height==='AUTO'));
+    assert(cells.every(c=>c.x>=21.99&&c.x+c.w<=n.image.width-22+.001&&c.y+c.h<=n.image.height-22+.001));
+    const cols=cells.slice(0,10);
+    assert(cols.every((c,i)=>!i||Math.abs(c.x-(cols[i-1].x+cols[i-1].w))<.001));
+    for(const t of tags.filter(t=>local(t).y>=cells[0].y)){
+      const q=local(t);
+      assert(cells.some(c=>q.x>=c.x&&q.x<c.x+c.w&&q.y>=c.y&&q.y<c.y+c.h),'cell text must start in the grid');
     }
   }finally{bg.dom.window.close();}
 });

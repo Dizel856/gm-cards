@@ -1,7 +1,7 @@
 import OBR from '@owlbear-rodeo/sdk';
 import {paintEye} from './visibility.js';
 import {mountToolbar,focusEnd} from './editor-toolbar.js';
-import {isGMCard,KEY,PALETTES,FONT_SIZE,PADDING} from './model.js';
+import {isGMCard,KEY,PALETTES,FONT_SIZE,PADDING,SCENE_LAYOUT} from './model.js';
 import {stateFor,sourceFromItem} from './ui-shared.js';
 import {writeExisting,nativeWidth,requireGM,QUICK_ID,toggleNativeVisibility} from './native.js';
 import {storeDraft,readDraft,clearDraft} from './quick-draft.js';
@@ -73,9 +73,9 @@ OBR.onReady(async()=>{
     const id=new URLSearchParams(location.search).get('card');if(!id)throw Error('Карточка не выбрана.');
     [item]=await OBR.scene.items.getItems([id]);if(!isGMCard(item))throw Error('Карточка не найдена.');
     const c=PALETTES[item.metadata[KEY].color];$('quickTitle').textContent=c.full;
-    input.value=sourceFromItem(item);width.value=nativeWidth(item)??'';last=item.metadata[KEY].layout===3?snapshot():'';
+    input.value=sourceFromItem(item);width.value=nativeWidth(item)??'';last=item.metadata[KEY].layout===SCENE_LAYOUT?snapshot():'';
     const recovered=readDraft(item.id);if(recovered){input.value=recovered.md;width.value=recovered.width??'';draft=recovered;flush();}
-    input.disabled=false;width.disabled=false;done.disabled=false;eye.disabled=false;paintCurrent();if(item.metadata[KEY].layout!==3&&!recovered)flush();
+    input.disabled=false;width.disabled=false;done.disabled=false;eye.disabled=false;paintCurrent();if(item.metadata[KEY].layout!==SCENE_LAYOUT&&!recovered)flush();
     if(typeof ResizeObserver!=='undefined'){const observer=new ResizeObserver(()=>{if(!closing)paintCurrent();});observer.observe(document.querySelector('.quick-tools'));}paintEye(eye,item.visible);show('Автосохранение');
     focusEnd(input);
   }catch(e){show(e.message||String(e),true);done.disabled=false;done.onclick=()=>OBR.popover.close(QUICK_ID);}

@@ -44,6 +44,9 @@ export function measure(text,s,bold,italic=false){
   ctx.font=(italic?'italic ':'')+(bold?'700 ':'400 ')+s+'px Roboto, Arial, sans-serif';
   return ctx.measureText(text).width;
 }
+// The host may use Roboto while the iframe falls back to Arial. Allow a
+// small width margin before soft breaks; never rely on the host to wrap.
+export const measureScene=(text,size,bold,italic=false)=>measure(text,size,bold,italic)*1.055;
 let probe;
 export function domMeasure(rich,width,fontSize){
   if(!probe){probe=document.createElement('div');probe.className='layout-probe note-content';probe.setAttribute('aria-hidden','true');document.body.append(probe);}
@@ -54,8 +57,8 @@ export function domMeasure(rich,width,fontSize){
 export function stateFor(md,color,fontSize=FONT_SIZE,manualWidth=null){
   const rich=decodeRich(md),plain=richToPlain(rich),nativeRich=toNativeRich(rich),nativePlain=richToPlain(nativeRich);
   const layout=layoutFor(rich,fontSize,measure,manualWidth,domMeasure);
-  const native=cardLayout(rich,layout.width,fontSize,measure);
-  return {rich,plain,nativeRich,nativePlain,color,fontSize,manualWidth,...layout,nativeHeight:chooseHeight(native.height+4)};
+  const native=cardLayout(rich,layout.width,fontSize,measureScene);
+  return {rich,plain,nativeRich,nativePlain,color,fontSize,manualWidth,...layout,nativeHeight:chooseHeight(Math.max(native.height+4,layout.actual+2))};
 
 }
 export function pasteMarkdown(e,textarea,onInput){
