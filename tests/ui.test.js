@@ -362,6 +362,6 @@ test('Outside click closes the popover and the background saves its newest draft
     assert(quick.requests.some(r=>r.id==='OBR_BROADCAST_SEND_MESSAGE'&&r.data.options.destination==='LOCAL'));
   }finally{quick.dom.window.close();}
   const bg=setup({native:true,page:'background',seed,storage});
-  try{await wait(()=>bg.records[0].text.plainText==='Последняя строка перед кликом');assert(!bg.w.localStorage.getItem('gm-cards:quick-draft:1:'+seed[0].id));
+  try{await wait(()=>bg.records[0].text.plainText==='Последняя строка перед кликом'&&!bg.w.localStorage.getItem('gm-cards:quick-draft:1:'+seed[0].id));
   }finally{bg.dom.window.close();}
 });
