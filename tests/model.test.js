@@ -44,10 +44,15 @@ test('Every generated background has exact pixel dimensions and every palette re
     assert.equal(c.metadata[KEY].color,color);
   }
 });
-test('Manifest references actual built files relative to repository root',()=>{
+test('Manifest uses absolute HTTPS URLs for the deployed GitHub Pages subdirectory',()=>{
   const m=JSON.parse(readFileSync('dist/manifest.json','utf8'));
   assert.equal(m.manifest_version,1);
-  for(const path of [m.icon,m.action.icon,m.action.popover,m.background_url])assert(existsSync('dist/'+path));
+  const base='https://dizel856.github.io/gm-cards/';
+  const resources=[[m.icon,'icon.svg'],[m.action.icon,'icon.svg'],[m.action.popover,'index.html'],[m.background_url,'background.html']];
+  for(const [url,path] of resources){
+    assert.equal(url,base+path);
+    assert(existsSync('dist/'+path),path);
+  }
 });
 
 test('Auto layout widens longer notes; short notes use compact height and fixed font',()=>{
