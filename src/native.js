@@ -1,0 +1,76 @@
+import OBR,{buildImage} from '@owlbear-rodeo/sdk';
+import {KEY,configFor,isGMCard,WIDTHS,FONT_SIZE,PALETTES,cardName} from './model.js';
+import {rememberSource} from './ui-shared.js';
+export const BASE=new URL('./',location.href);
+export const QUICK_ID='club.gm-cards/quick-edit';
+export const TOOL_ID='club.gm-cards/tool';
+export const MODE_ID='club.gm-cards/tool/edit';
+export function nativeWidth(item){const w=item.metadata?.[KEY]?.manualWidth;return WIDTHS.includes(w)?w:null;}
+export async function requireGM(){
+  if(await OBR.player.getRole()!=='GM'||!await OBR.scene.isReady())throw Error('Открой сцену в роли мастера.');
+}
+export async function preflight(url){
+  await new Promise((resolve,reject)=>{
+    const img=new Image(),timer=setTimeout(()=>reject(Error('Не загрузился фон карточки. Проверь папку cards/ на хостинге.')),5000);
+    img.onload=()=>{clearTimeout(timer);resolve();};
+    img.onerror=()=>{clearTimeout(timer);reject(Error('Фон карточки недоступен. Проверь папку cards/ на хостинге.'));};img.src=url;
+  });
+}
+export async function writeExisting(id,state,md,options={}){
+  await requireGM();
+  if(!state.nativeHeight)throw Error('Слишком большая карточка: разбей текст на несколько заметок.');
+  const conf=configFor(state.color,state.fontSize,state.nativeRich,state.nativeHeight,state.nativePlain,BASE,state.width,state.manualWidth);
+  await preflight(conf.image.url);
+  const [item]=await OBR.scene.items.getItems([id]);
+  if(!isGMCard(item))throw Error('Карточка больше не находится на открытой сцене.');
+  await OBR.scene.items.updateItems([item],items=>{
+    for(const it of items){
+      it.image=conf.image;it.text=conf.text;it.name=conf.name;it.textItemType='TEXT';
+      it.grid={...it.grid,offset:{x:state.width/2,y:state.nativeHeight/2}};
+      it.metadata={...it.metadata,...conf.metadata};
+      if(typeof options.visible==='boolean')it.visible=options.visible;
+    }
+  });
+  rememberSource(id,md,state.nativeRich);
+}
+export async function changeNativeColor(id,color){
+  await requireGM();const p=PALETTES[color];if(!p)throw Error('Неизвестный цвет.');
+  const [item]=await OBR.scene.items.getItems([id]);if(!isGMCard(item))throw Error('Карточка не найдена.');
+  const url=new URL('cards/'+color+'-'+item.image.width+'x'+item.image.height+'.png',BASE).href;
+  await preflight(url);
+  const [latest]=await OBR.scene.items.getItems([id]);if(!isGMCard(latest))throw Error('Карточка не найдена.');
+  if(latest.image.width!==item.image.width||latest.image.height!==item.image.height)throw Error('Размер карточки изменился. Повтори выбор цвета.');
+  await OBR.scene.items.updateItems([latest],items=>{for(const it of items){
+    it.image={...it.image,url};it.text={...it.text,style:{...it.text.style,fillColor:p.ink,strokeColor:p.paper}};
+    it.name=cardName(it.text.plainText||'',color);it.metadata={...it.metadata,[KEY]:{...it.metadata[KEY],color}};
+  }});
+}
+export async function toggleNativeVisibility(id){
+  await requireGM();const [item]=await OBR.scene.items.getItems([id]);if(!isGMCard(item))throw Error('Карточка не найдена.');
+  const visible=!item.visible;await OBR.scene.items.updateItems([item],items=>{for(const it of items)it.visible=visible;});return visible;
+}
+export async function createNative(state,md,visible=false){
+  await requireGM();
+  if(!state.nativeHeight)throw Error('Слишком большая карточка.');
+  const conf=configFor(state.color,state.fontSize,state.nativeRich,state.nativeHeight,state.nativePlain,BASE,state.width,state.manualWidth);
+  await preflight(conf.image.url);
+  const [w,h]=await Promise.all([OBR.viewport.getWidth(),OBR.viewport.getHeight()]);
+  const position=await OBR.viewport.inverseTransformPoint({x:w*.55,y:h*.48});
+  const item=buildImage(conf.image,{dpi:160,offset:{x:state.width/2,y:state.nativeHeight/2}})
+    .name(conf.name).layer('NOTE').textItemType('TEXT').text(conf.text).position(position).visible(visible).metadata(conf.metadata).locked(false).build();
+  await OBR.scene.items.addItems([item]);rememberSource(item.id,md,state.nativeRich);
+  try{await OBR.player.select([item.id],true);}catch{}
+  return item.id;
+}
+export async function openQuick(item,point){
+  if(!isGMCard(item))return false;
+  await requireGM();
+  const pos=await OBR.viewport.transformPoint(point??item.position);
+  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);
+  await OBR.popover.open({id:QUICK_ID,url:url.href,width:460,height:440,
+    anchorReference:'POSITION',anchorPosition:{left:pos.x,top:pos.y},
+    anchorOrigin:{horizontal:'CENTER',vertical:'CENTER'},
+    transformOrigin:{horizontal:'CENTER',vertical:'CENTER'},
+    disableClickAway:true,marginThreshold:12});
+  return true;
+}

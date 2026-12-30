@@ -1,0 +1,316 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {JSDOM,VirtualConsole} from 'jsdom';
+import {readFileSync} from 'node:fs';
+const html=readFileSync('dist/index.html','utf8'), bundle=readFileSync('dist/app.js','utf8');
+const wait=async(predicate)=>{for(let i=0;i<300;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out waiting');};
+function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''}={}){
+  const origin='https://www.owlbear.rodeo';
+  const url='https://example.github.io/gm-cards/'+page+'.html'+(native?'?obrref='+Buffer.from(origin+' room-id').toString('base64url'):'')+(cardId?'&card='+encodeURIComponent(cardId):'');
+  const errors=[];
+  const vc=new VirtualConsole();
+  vc.on('jsdomError',e=>errors.push(e));
+  const dom=new JSDOM(page==='index'?html:readFileSync('dist/'+page+'.html','utf8'),{url,runScripts:'outside-only',virtualConsole:vc});
+  const w=dom.window,doc=w.document;
+  for(const [k,v] of Object.entries(storage))w.localStorage.setItem(k,v);
+  w.HTMLCanvasElement.prototype.getContext=()=>({measureText:s=>({width:s.length*13}),font:''});
+  w.confirm=()=>true;
+  w.Image=class{set src(v){this.url=v;w.setTimeout(()=>this.onload?.(),0);}};
+  const records=JSON.parse(JSON.stringify(seed)),requests=[],reply=(id,data)=>w.dispatchEvent(new w.MessageEvent('message',{origin,data:{id,data}}));
+  let selection=[];
+  w.postMessage=(message)=>{
+    requests.push(message);
+    let data={};const m=message.data;
+    switch(message.id){
+      case 'OBR_TOOL_ACTIVATE':case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_POPOVER_OPEN':case 'OBR_POPOVER_CLOSE':break;
+      case 'OBR_PLAYER_GET_ROLE':data={role:isGM?'GM':'PLAYER'};break;
+      case 'OBR_SCENE_IS_READY':data={ready:true};break;
+      case 'OBR_PLAYER_GET_SELECTION':data={selection};break;
+      case 'OBR_VIEWPORT_GET_WIDTH':data={width:1000};break;
+      case 'OBR_VIEWPORT_GET_HEIGHT':data={height:800};break;
+      case 'OBR_VIEWPORT_TRANSFORM_POINT':case 'OBR_VIEWPORT_INVERSE_TRANSFORM_POINT':data={point:m.point};break;
+      case 'OBR_SCENE_ITEMS_ADD_ITEMS':records.push(...m.items);break;
+      case 'OBR_PLAYER_SELECT':selection=m.items;break;
+      case 'OBR_SCENE_ITEMS_GET_ALL_ITEMS':case 'OBR_SCENE_ITEMS_GET_ITEMS':data={items:m.ids?records.filter(r=>m.ids.includes(r.id)):records};break;
+      case 'OBR_SCENE_ITEMS_UPDATE_ITEMS':for(const u of m.updates)Object.assign(records.find(r=>r.id===u.id),u);break;
+      case 'OBR_SCENE_ITEMS_DELETE_ITEMS':for(const id of m.ids){const i=records.findIndex(r=>r.id===id);if(i>=0)records.splice(i,1);}break;
+      case 'OBR_SCENE_READY_SUBSCRIBE':case 'OBR_PLAYER_SUBSCRIBE':case 'OBR_SCENE_ITEMS_SUBSCRIBE':return;
+      default:throw Error('Unexpected SDK message '+message.id);
+    }
+    w.setTimeout(()=>reply(message.id+'_RESPONSE'+message.nonce,data),0);
+  };
+  w.eval(page==='index'?bundle:readFileSync('dist/'+page+'.js','utf8'));
+  if(native)reply('OBR_READY',{ref:'test-ref',userId:'gm-id'});
+  const $=id=>doc.getElementById(id);
+  const input=md=>{$('body').value=md;$('body').dispatchEvent(new w.Event('input',{bubbles:true}));};
+  return {dom,w,$,input,records,requests,errors,doc,reply};
+}
+test('Standalone: pasted markdown, four colors, create, edit, save on reload, delete',async()=>{
+  const one=setup();
+  try{
+    const {w,$,input,doc}=one;
+    assert.equal($('demoBoard').hidden,false);
+    input('## Заметка\n\n**Раны:** 4\n\n- Нож');
+    assert.equal(doc.querySelector('#previewCard h2').textContent,'Заметка');
+    assert(doc.querySelector('#previewCard span[style*="700"]'));
+    doc.querySelector('[data-color="purple"]').click();
+    $('save').click();
+    await wait(()=>doc.querySelectorAll('.board-card').length===1);
+    assert.match(doc.querySelector('.card-visibility').getAttribute('aria-label'),/Только GM/);
+    $('visible').checked=true;$('visible').dispatchEvent(new w.Event('change'));input('**Изменено**');
+    await wait(()=>doc.querySelector('.board-card').textContent.includes('Изменено'));
+    assert.match(doc.querySelector('.card-visibility').getAttribute('aria-label'),/Видно всем/);assert($('save').hidden);
+    const store=Object.fromEntries(Object.keys(w.localStorage).map(k=>[k,w.localStorage.getItem(k)]));
+    const reload=setup({storage:store});
+    try{
+      assert.equal(reload.doc.querySelectorAll('.board-card').length,1);
+      assert(reload.doc.querySelector('.board-card').textContent.includes('Изменено'));
+      reload.doc.querySelector('.board-card').dispatchEvent(new reload.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      reload.$('remove').click();await wait(()=>reload.doc.querySelectorAll('.board-card').length===0);
+      assert.equal(reload.errors.length,0);
+    }finally{reload.dom.window.close();}
+    assert.equal(one.errors.length,0);
+  }finally{one.dom.window.close();}
+});
+test('Native SDK integration via simulated Owlbear message bus: create, preserve placement on edit, visibility and delete',async()=>{
+  const h=setup({native:true});
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено'));
+    h.input('**Гаррет**\n\n- Раны: 4');
+    h.$('save').click();
+    await wait(()=>h.records.length===1 && h.$('formTitle').textContent.includes('Настройки')&&!h.$('save').disabled);
+    const item=h.records[0];
+    assert.equal(item.type,'IMAGE');assert.equal(item.layer,'NOTE');assert.equal(item.visible,false);
+    assert.equal(item.text.type,'RICH');assert.equal(item.textItemType,'TEXT');
+    assert.equal(item.text.richText[0].children[0].bold,true);
+    assert.equal(item.position.x,550);assert.equal(item.position.y,384);
+    const id=item.id;item.position={x:200,y:400};item.scale={x:2,y:2};
+    h.input('**Фаза 2**\n'+('Дополнительные характеристики. '.repeat(40)));
+    h.$('visible').checked=true;h.$('visible').dispatchEvent(new h.w.Event('change'));
+    h.doc.querySelector('[data-color="orange"]').click();
+    await wait(()=>h.records[0].visible===true && h.records[0].image.url.includes('orange'));
+    assert.equal(h.records[0].id,id);assert.equal(h.records[0].position.x,200);assert.equal(h.records[0].scale.x,2);
+    assert(h.records[0].image.height>200 || h.records[0].image.width>560);
+    await wait(()=>!h.$('save').disabled);
+    h.$('new').click();h.$('load').click();
+    await wait(()=>h.$('body').value.includes('Фаза 2'));
+    assert(h.$('visible').checked);
+    h.$('remove').click();
+    await wait(()=>h.records.length===0);
+    assert.equal(h.errors.length,0);
+  }finally{h.dom.window.close();}
+});
+test('Player role cannot create or edit notes',async()=>{
+  const h=setup({native:true,isGM:false});
+  try{
+    await wait(()=>h.$('statusLine').textContent==='Роль игрока');
+    assert(h.$('editor').hidden);assert(h.$('save').disabled);assert(!h.$('restricted').hidden);
+    assert.equal(h.records.length,0);
+  }finally{h.dom.window.close();}
+});
+test('Clipboard semantic HTML conversion preserves bold and list text',()=>{
+  const h=setup();
+  try{
+    const evt=new h.w.Event('paste',{bubbles:true,cancelable:true});
+    Object.defineProperty(evt,'clipboardData',{value:{getData:type=>type==='text/html'?'<h2>Заметка</h2><p><strong>Раны</strong>: 3</p><ul><li>Нож</li></ul>':'Заметка\nРаны: 3\nНож'}});
+    h.$('body').dispatchEvent(evt);
+    assert(h.$('body').querySelector('span[style*="700"]'));
+    assert.equal(h.$('body').querySelector('li').textContent,'Нож');
+    assert(!h.$('previewCard').textContent.includes('**'));
+  }finally{h.dom.window.close();}
+});
+
+test('Create an empty card, edit by double click, auto-save on blur without panel, save by Escape',async()=>{
+  const h=setup();try{
+    assert(!h.$('save').disabled);h.$('save').click();
+    await wait(()=>h.doc.querySelectorAll('.board-card').length===1);
+    const card=h.doc.querySelector('.board-card');
+    assert(card.textContent.includes('Двойной клик'));
+    card.dispatchEvent(new h.w.MouseEvent('dblclick',{bubbles:true}));
+    const editor=h.doc.querySelector('.inline-editor');assert(editor);
+    editor.value='## Новая\n\n**Текст**';editor.dispatchEvent(new h.w.Event('input',{bubbles:true}));
+    editor.dispatchEvent(new h.w.Event('blur'));
+    assert(!h.doc.querySelector('.inline-editor'));assert(h.doc.querySelector('.card-content h2').textContent==='Новая');
+    assert.match(JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'))[0].md,/"text":"Текст","bold":true/);
+    h.doc.querySelector('.board-card').dispatchEvent(new h.w.MouseEvent('dblclick',{bubbles:true}));
+    const edit=h.doc.querySelector('.inline-editor');edit.value='Сохранено через Esc';
+    edit.dispatchEvent(new h.w.KeyboardEvent('keydown',{bubbles:true,key:'Escape'}));
+    assert.equal(h.doc.querySelector('.card-content p').textContent,'Сохранено через Esc');
+    assert(!h.doc.querySelector('.inline-editor'));
+    assert.match(JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'))[0].md,/Сохранено через Esc/);
+    assert.equal(h.errors.length,0);
+  }finally{h.dom.window.close();}
+});
+test('Resize handle widens without changing font; corner changes font and dimensions together',async()=>{
+  const h=setup();try{
+    h.input('Текст '.repeat(30));h.$('save').click();
+    await wait(()=>h.doc.querySelector('.board-card'));
+    const before=parseFloat(h.doc.querySelector('.card-content').style.fontSize),w=parseFloat(h.doc.querySelector('.card-content').style.width);
+    h.doc.querySelector('.width-handle').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+    assert(parseFloat(h.doc.querySelector('.card-content').style.width)>w);
+    assert.equal(parseFloat(h.doc.querySelector('.card-content').style.fontSize),before);
+    const widened=parseFloat(h.doc.querySelector('.card-content').style.width);
+    h.doc.querySelector('.scale-handle').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
+    assert(parseFloat(h.doc.querySelector('.card-content').style.fontSize)>before);
+    assert(parseFloat(h.doc.querySelector('.card-content').style.width)>widened);
+    assert.equal(h.doc.querySelector('.card-content').style.minHeight,'0');
+  }finally{h.dom.window.close();}
+});
+
+test('Owlbear toolbar mode registers and double-click opens an anchored quick editor',async()=>{
+  const h=setup({native:true});let seed;
+  try{await wait(()=>h.$('statusLine').textContent.includes('Подключено'));h.$('save').click();await wait(()=>h.records.length===1);seed=h.records;}
+  finally{h.dom.window.close();}
+  const bg=setup({native:true,page:'background',seed});
+  try{
+    await wait(()=>bg.requests.some(r=>r.id==='OBR_SCENE_ITEMS_SUBSCRIBE'));
+    assert(bg.requests.some(r=>r.id==='OBR_TOOL_MODE_CREATE'));
+    bg.reply('OBR_TOOL_MODE_EVENT_TOOL_DOUBLE_CLICK',{id:'club.gm-cards/tool/edit',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/edit',metadata:{}},event:{pointerPosition:{x:400,y:300},target:bg.records[0]}});
+    await wait(()=>bg.requests.some(r=>r.id==='OBR_POPOVER_OPEN'));
+    const pop=bg.requests.find(r=>r.id==='OBR_POPOVER_OPEN').data;
+    assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,400);
+    const oldHeight=bg.records[0].image.height;
+    bg.records[0].text.richText=[{type:'paragraph',children:[{text:'Длинный текст '.repeat(300)}]}];
+    bg.records[0].text.plainText='Длинный текст '.repeat(300);
+    bg.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:bg.records});
+    await wait(()=>bg.records[0].image.height>oldHeight);
+  }finally{bg.dom.window.close();}
+  const quick=setup({native:true,page:'quick',seed,cardId:seed[0].id});
+  try{
+    await wait(()=>!quick.$('quickText').disabled);
+    quick.$('quickText').value='**Прямо на сцене**';
+    quick.$('quickText').dispatchEvent(new quick.w.Event('input',{bubbles:true}));
+    await wait(()=>quick.records[0].text.plainText==='Прямо на сцене');
+    assert.equal(quick.records[0].text.richText[0].children[0].bold,true);
+    assert.equal(quick.records[0].visible,false);
+    quick.$('quickText').dispatchEvent(new quick.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await wait(()=>quick.requests.some(r=>r.id==='OBR_POPOVER_CLOSE'));
+  }finally{quick.dom.window.close();}
+});
+
+function selectText(h,node,start=0,end=node.length){const r=h.doc.createRange();r.setStart(node,start);r.setEnd(node,end);const sel=h.w.getSelection();sel.removeAllRanges();sel.addRange(r);}
+function clickCell(h,cell){const r=h.doc.createRange();r.selectNodeContents(cell);r.collapse(true);h.w.getSelection().removeAllRanges();h.w.getSelection().addRange(r);cell.dispatchEvent(new h.w.MouseEvent('mouseup',{bubbles:true}));}
+test('Visual inline formatting uses numeric sizes, repeats/reverses with no markup and keeps selection',async()=>{
+  const h=setup();try{
+    h.input('Меч и посох');h.$('save').click();await wait(()=>h.doc.querySelector('.board-card'));
+    h.doc.querySelector('.board-card').dispatchEvent(new h.w.MouseEvent('dblclick',{bubbles:true}));
+    const edit=h.doc.querySelector('.inline-editor'),bar=h.doc.querySelector('.board-card .editor-toolbar');
+    assert.equal(bar.querySelectorAll('.toolbar-group').length,4);assert.equal(bar.querySelectorAll('.toolbar-group button svg').length,9);
+    selectText(h,edit.querySelector('span').firstChild,0,3);
+    bar.querySelector('.format-bold').click();assert.equal(edit.querySelector('span[style*="700"]').textContent,'Меч');
+    assert.equal(bar.querySelector('.format-bold').getAttribute('aria-pressed'),'true');
+    const plus=bar.querySelector('[aria-label="Увеличить выделенный текст"]'),minus=bar.querySelector('[aria-label="Уменьшить выделенный текст"]');
+    plus.click();plus.click();minus.click();minus.click();minus.click();plus.click();
+    assert.equal(edit.textContent,'Меч и посох');assert(!edit.querySelector('[data-gm-size]'));assert(!edit.querySelector('span span'));
+    plus.click();assert.equal(edit.querySelector('[data-gm-size="1"]').textContent,'Меч');
+    edit.dispatchEvent(new h.w.KeyboardEvent('keydown',{bubbles:true,key:'Enter',ctrlKey:true}));
+    assert(!h.doc.querySelector('.inline-editor'));assert(h.doc.querySelector('.card-content span[style*="1.25em"]'));
+    assert(h.doc.querySelector('.card-content span[style*="700"]'));
+  }finally{h.dom.window.close();}
+});
+test('Real table: add column and row, edit cells, remove column, save and reopen intact',async()=>{
+  const h=setup();try{
+    h.input('| Товар | Цена |\n| --- | --- |\n| Меч | 5 |');h.$('save').click();await wait(()=>h.doc.querySelector('.board-card'));
+    h.doc.querySelector('.board-card').dispatchEvent(new h.w.MouseEvent('dblclick',{bubbles:true}));
+    const edit=h.doc.querySelector('.inline-editor'),bar=h.doc.querySelector('.board-card .editor-toolbar'),table=edit.querySelector('table');
+    assert(table);clickCell(h,table.rows[0].cells[1]);bar.querySelector('[aria-label="Добавить столбец справа"]').click();
+    assert.equal(table.rows[0].cells.length,3);table.rows[0].cells[2].textContent='Количество';table.rows[1].cells[2].textContent='2';
+    clickCell(h,table.rows[1].cells[0]);bar.querySelector('[aria-label="Добавить строку ниже"]').click();
+    table.rows[2].cells[0].textContent='Лук';table.rows[2].cells[1].textContent='3';table.rows[2].cells[2].textContent='1';
+    edit.dispatchEvent(new h.w.Event('input',{bubbles:true}));clickCell(h,table.rows[1].cells[1]);bar.querySelector('[aria-label="Удалить столбец"]').click();
+    assert.equal(table.rows[2].cells[1].textContent,'1');
+    edit.dispatchEvent(new h.w.KeyboardEvent('keydown',{bubbles:true,key:'Escape'}));
+    assert.equal(h.doc.querySelector('.card-content table').rows.length,3);
+    h.doc.querySelector('.board-card').dispatchEvent(new h.w.MouseEvent('dblclick',{bubbles:true}));
+    assert.equal(h.doc.querySelector('.inline-editor table').rows[2].cells[0].textContent,'Лук');
+    assert(!h.doc.querySelector('.inline-editor').textContent.includes('|'));
+  }finally{h.dom.window.close();}
+});
+test('Clipboard: HTML table and TSV produce editable Markdown and rendered table',async()=>{
+  const h=setup();try{
+    const paste=(html,raw)=>{
+      const evt=new h.w.Event('paste',{bubbles:true,cancelable:true});
+      Object.defineProperty(evt,'clipboardData',{value:{getData:t=>t==='text/html'?html:raw}});
+      h.$('body').value='';h.$('body').dispatchEvent(evt);
+    };
+    paste('<table><tr><th>Товар</th><th>Цена</th></tr><tr><td><b>Меч</b></td><td>10</td></tr></table>','Товар\tЦена\nМеч\t10');
+    assert.equal(h.$('body').querySelector('td span[style*="700"]').textContent,'Меч');
+    assert.equal(h.doc.querySelector('#previewCard table td').textContent,'Меч');
+    paste('','Товар\tЦена\nЛук\t5');
+    assert.equal(h.doc.querySelector('#previewCard table td').textContent,'Лук');
+    h.$('save').click();await wait(()=>h.doc.querySelector('.card-content table'));
+    assert.equal(h.doc.querySelector('.card-content tbody tr').children.length,2);
+  }finally{h.dom.window.close();}
+});
+test('All eight resize directions; west and north preserve opposite edge, corner scales, state persists',async()=>{
+  const h=setup();try{
+    h.input('Заметка');h.$('save').click();await wait(()=>h.doc.querySelector('.board-card'));
+    const card=h.doc.querySelector('.board-card'),c=card.querySelector('.card-content');
+    assert.equal(card.querySelectorAll('.resize-handle').length,8);
+    const drag=(dir,dx,dy)=>{
+      card.querySelector('.handle-'+dir).dispatchEvent(new h.w.MouseEvent('pointerdown',{button:0,clientX:100,clientY:100,bubbles:true}));
+      h.w.dispatchEvent(new h.w.MouseEvent('pointermove',{clientX:100+dx,clientY:100+dy,bubbles:true}));
+      h.w.dispatchEvent(new h.w.MouseEvent('pointerup',{bubbles:true}));
+    };
+    const font=parseFloat(c.style.fontSize),right=parseFloat(card.style.left)+parseFloat(card.style.width);
+    drag('w',-12,0);assert(Math.abs(parseFloat(card.style.left)+parseFloat(card.style.width)-right)<1);
+    assert.equal(parseFloat(c.style.fontSize),font);
+    const y=parseFloat(card.style.top);drag('n',0,-12);assert(parseFloat(card.style.top)<y);assert(parseFloat(c.style.minHeight)>0);
+    drag('se',50,50);assert(parseFloat(c.style.fontSize)>font);
+    drag('s',0,-500);assert.equal(parseFloat(c.style.minHeight),0);
+    assert.equal(JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'))[0].minHeight,null);
+  }finally{h.dom.window.close();}
+});
+test('Native table fallback is valid SDK rich text, can be restored in quick editor',async()=>{
+  const h=setup({native:true});let seed,storage;
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено'));
+    h.input('| Товар | Цена |\n| --- | --- |\n| <big>Меч</big> | 5 |');
+    h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    const item=h.records[0];assert(item.text.richText.every(n=>n.type==='paragraph'));
+    assert.match(item.text.plainText,/\| Меч \| 5 \|/);
+    seed=h.records;storage=Object.fromEntries(Object.keys(h.w.localStorage).map(k=>[k,h.w.localStorage.getItem(k)]));
+  }finally{h.dom.window.close();}
+  const q=setup({native:true,page:'quick',seed,storage,cardId:seed[0].id});
+  try{
+    await wait(()=>!q.$('quickText').disabled);
+    assert.equal(q.$('quickText').querySelector('[data-gm-size="1"]').textContent,'Меч');
+    assert(q.$('quickText').querySelector('table'));q.$('quickEye').click();await wait(()=>q.records[0].visible===true);
+  }finally{q.dom.window.close();}
+});
+test('Instant color/visibility, direct eye control and persisted settings',async()=>{
+  const h=setup();try{
+    h.input('Заметка');h.$('save').click();await wait(()=>h.doc.querySelector('.board-card'));
+    const card=h.doc.querySelector('.board-card'),eye=card.querySelector('.card-visibility');
+    h.doc.querySelector('[data-color="purple"]').click();
+    assert.equal(h.doc.querySelector('.board-card'),card);assert.equal(JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'))[0].color,'purple');
+    eye.click();assert(h.$('visible').checked);assert.match(eye.title,/Видно всем/);
+    h.$('visible').checked=false;h.$('visible').dispatchEvent(new h.w.Event('change'));
+    assert.match(eye.title,/Только GM/);assert.equal(JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'))[0].visible,false);
+    assert(h.$('save').hidden);
+  }finally{h.dom.window.close();}
+});
+test('Native scene selection changes automatically populate the side panel',async()=>{
+  const h=setup({native:true});try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено'));
+    h.input('Первый');h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    h.$('new').click();h.input('Второй');h.doc.querySelector('[data-color="yellow"]').click();h.$('save').click();await wait(()=>h.records.length===2&&!h.$('save').disabled);
+    h.reply('OBR_PLAYER_EVENT_CHANGE',{player:{role:'GM',selection:[h.records[0].id]}});
+    await wait(()=>h.$('body').textContent==='Первый');
+    assert.equal(h.doc.querySelector('[data-color="red"]').getAttribute('aria-checked'),'true');
+    h.reply('OBR_PLAYER_EVENT_CHANGE',{player:{role:'GM',selection:[h.records[1].id]}});
+    await wait(()=>h.$('body').textContent==='Второй');
+    assert.equal(h.doc.querySelector('[data-color="yellow"]').getAttribute('aria-checked'),'true');
+  }finally{h.dom.window.close();}
+});
+test('Legacy v0.3 Markdown migrates visually and keeps literal text on reload',async()=>{
+  const card={id:'old',color:'purple',md:'## Товары\n\n| Товар | Цена |\n| --- | --- |\n| **Меч** | 5 |',visible:false,fontSize:22,scale:.6,x:70,y:50,manualWidth:null};
+  const h=setup({storage:{'gm-cards:demo:1':JSON.stringify([card])}});let storage;
+  try{
+    h.doc.querySelector('.board-card').dispatchEvent(new h.w.MouseEvent('dblclick',{bubbles:true}));
+    const edit=h.doc.querySelector('.inline-editor');assert(edit.querySelector('table'));assert.equal(edit.querySelector('h2').textContent,'Товары');
+    edit.querySelector('td').textContent='Меч | особый **';
+    edit.dispatchEvent(new h.w.Event('input',{bubbles:true}));edit.dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    storage=Object.fromEntries(Object.keys(h.w.localStorage).map(k=>[k,h.w.localStorage.getItem(k)]));
+  }finally{h.dom.window.close();}
+  const q=setup({storage});try{assert.equal(q.doc.querySelector('.card-content td').textContent,'Меч | особый **');assert.equal(q.doc.querySelector('.card-content table').rows[1].cells.length,2);}finally{q.dom.window.close();}
+});

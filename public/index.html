@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GM Cards · Карточки мастера</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main class="layout">
+    <section class="panel" aria-label="Редактор карточки">
+      <header class="header">
+        <img class="logo" src="icon.svg" alt="">
+        <div><h1>GM Cards</h1><p id="statusLine" class="status">Подключение...</p></div>
+        <span class="version">0.5</span>
+      </header>
+      <div class="notice" id="notice" role="status" hidden></div>
+      <div id="editor">
+        <div class="form-header">
+          <h2 id="formTitle">Новая карточка</h2>
+          <button id="load" type="button" class="text-button">Выбранная</button>
+          <button id="new" type="button" class="text-button" hidden>Новая</button>
+        </div>
+        <fieldset class="categories">
+          <legend>Цвет</legend>
+          <div class="swatches" id="colors"></div>
+        </fieldset>
+        <details id="advanced"><summary>Текст и дополнительные настройки</summary>
+        <label class="field" for="body">Текст <span>Визуальный редактор · Ctrl+V</span></label>
+        <div id="body" data-placeholder="Вставь текст из ChatGPT или напиши заметку…"></div>
+        <div class="controls">
+          <label class="font" for="width">Ширина <select id="width"><option value="">Авто</option><option value="560">Компактная</option><option value="800">Средняя</option><option value="1120">Широкая</option><option value="1440">Очень широкая</option></select></label>
+        </div>
+        <div class="preview-heading"><label>Предпросмотр</label><span id="heightLabel"></span></div>
+        <div id="preview" class="preview">
+          <div class="preview-sheet" id="previewCard"></div>
+        </div>
+        </details>
+        <label class="visibility visibility-main"><input type="checkbox" id="visible"> Видно игрокам</label>
+        <div class="actions">
+          <button class="primary" type="button" id="save">Добавить карточку</button>
+          <button class="danger" type="button" id="remove" hidden>Удалить</button>
+        </div>
+        <p class="hint" id="hint">Двойной клик инструментом GM Cards открывает быстрый редактор на сцене.</p>
+      </div>
+      <div id="restricted" hidden><p>Карточки создаёт только мастер. Переключись на роль GM.</p></div>
+    </section>
+    <section id="demoBoard" class="demo-board" hidden aria-label="Тестовый игровой стол">
+      <div class="board-head"><div><h2>Тестовый стол</h2><p>Двойной клик — текст. Края — размеры. Углы — масштаб.</p></div><button id="example" class="text-button" type="button">Пример текста</button></div>
+      <div id="board" class="board" tabindex="0"><div class="empty-board" id="emptyBoard">Добавь карточку — затем дважды кликни по ней.</div></div>
+      <footer>Перетаскивай карточки за поверхность, а стол — за свободное место. Карточки сохраняются в браузере.</footer>
+    </section>
+  </main>
+  <script src="app.js" defer></script>
+</body>
+</html>
