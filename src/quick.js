@@ -3,7 +3,7 @@ import {paintEye} from './visibility.js';
 import {mountToolbar,focusEnd} from './editor-toolbar.js';
 import {isGMCard,KEY,PALETTES,FONT_SIZE,SCENE_LAYOUT} from './model.js';
 import {stateFor,sourceFromItem,localRead,localWrite} from './ui-shared.js';
-import {writeExisting,nativeWidth,requireGM,QUICK_ID,toggleNativeVisibility,changeNativeColor,UI_CHANNEL} from './native.js';
+import {writeExisting,nativeWidth,requireGM,QUICK_ID,toggleNativeVisibility,changeNativeColor,UI_CHANNEL,quickEditorBox} from './native.js';
 import {storeDraft,readDraft,clearDraft} from './quick-draft.js';
 const $=id=>document.getElementById(id), input=$('quickText'), width=$('quickWidth'),done=$('done'),status=$('quickStatus');
 let item,last='',timer=null,pending=Promise.resolve(),closing=false,draft=null;
@@ -14,6 +14,25 @@ $('quickToolbar').append(mountToolbar(input,{onChange:schedule}));input.disabled
 const demo=!OBR.isAvailable&&new URLSearchParams(location.search).has('demo');
 const demoKey='gm-cards:editor-demo:1';
 const shell=document.querySelector('.quick-shell');
+// A cached background page may still open quick.html with the old compact
+// dimensions. Repair the actual popover once, independently of card content.
+async function ensureEditorSize(){
+  const settled=await Promise.allSettled([
+    OBR.viewport.getWidth(),OBR.viewport.getHeight(),
+    OBR.popover.getWidth(QUICK_ID),OBR.popover.getHeight(QUICK_ID)
+  ]);
+  const value=(result)=>result.status==='fulfilled'&&Number.isFinite(result.value)&&result.value>0?result.value:null;
+  const [vw,vh,pw,ph]=settled.map(value);
+  const target=quickEditorBox(vw??1024,vh??768);
+  // Check both the configured size and the real iframe: some host paths
+  // reuse a popover whose actual dimensions lag behind the new manifest.
+  const differs=(actual,wanted)=>actual!=null&&Math.abs(actual-wanted)>3;
+  const widthMismatch=differs(pw,target.width)||differs(window.innerWidth,target.width);
+  const heightMismatch=differs(ph,target.height)||differs(window.innerHeight,target.height);
+  // Height comes first so the input is usable even if only one resize succeeds.
+  if(heightMismatch)await OBR.popover.setHeight(QUICK_ID,target.height).catch(e=>console.warn('GM Cards editor height:',e));
+  if(widthMismatch)await OBR.popover.setWidth(QUICK_ID,target.width).catch(e=>console.warn('GM Cards editor width:',e));
+}
 function paintCurrent(){
   if(!item)return;
   const p=PALETTES[item.metadata[KEY].color];
@@ -84,6 +103,7 @@ if(demo){
 }else OBR.onReady(async()=>{
   try{
     await requireGM();
+    await ensureEditorSize().catch(e=>console.warn('GM Cards editor size:',e));
     const id=new URLSearchParams(location.search).get('card');if(!id)throw Error('Карточка не выбрана.');
     [item]=await OBR.scene.items.getItems([id]);if(!isGMCard(item))throw Error('Карточка не найдена.');
     const c=PALETTES[item.metadata[KEY].color];$('quickTitle').textContent=c.full;category.value=item.metadata[KEY].color;

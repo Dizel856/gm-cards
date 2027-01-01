@@ -356,3 +356,12 @@ html:has(body.actions-page),body.actions-page { background:transparent!important
 .palette-panel .palette-card:not(:disabled):hover { transform:translateY(-1px); }
 .palette-panel .palette-tip { color:#c4b9d2; margin-top:15px; }
 @media(prefers-reduced-motion:reduce) { .palette-panel .palette-card:not(:disabled):hover { transform:none; } }
+
+
+/* Recovery layout: never collapse the editing surface, even if an old host
+   opens this document in the 150px legacy popup before the SDK resize finishes. */
+@media(max-height:360px) {
+  body.quick-page .quick-shell { overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+  body.quick-page .quick-paper { min-height:128px; flex:1 0 128px; }
+  body.quick-page #quickText { min-height:126px; }
+}

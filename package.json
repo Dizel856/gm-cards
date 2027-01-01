@@ -1,6 +1,6 @@
 {
   "name": "gm-cards",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Native Markdown notes for Owlbear Rodeo",
   "scripts": {
     "test": "node --test",
