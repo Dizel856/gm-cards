@@ -4,9 +4,9 @@ import {JSDOM,VirtualConsole} from 'jsdom';
 import {readFileSync} from 'node:fs';
 const html=readFileSync('dist/index.html','utf8'), bundle=readFileSync('dist/app.js','utf8');
 const wait=async(predicate)=>{for(let i=0;i<300;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out waiting');};
-function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId='',modern=false}={}){
+function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId='',modern=false,viewport={width:1000,height:800},editorDemo=false}={}){
   const origin='https://www.owlbear.rodeo';
-  const url='https://example.github.io/gm-cards/'+page+'.html?'+(native?'obrref='+Buffer.from(origin+' room-id').toString('base64url')+'&':'')+(!modern?'legacy=1&':'')+(cardId?'card='+encodeURIComponent(cardId):'');
+  const url='https://example.github.io/gm-cards/'+page+'.html?'+(native?'obrref='+Buffer.from(origin+' room-id').toString('base64url')+'&':'')+(!modern?'legacy=1&':'')+(cardId?'card='+encodeURIComponent(cardId):'')+(editorDemo?'&demo=1':'');
   const errors=[];
   const vc=new VirtualConsole();
   vc.on('jsdomError',e=>errors.push(e));
@@ -41,10 +41,10 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
       case 'OBR_SCENE_IS_READY':data={ready:true};break;
       case 'OBR_SCENE_GRID_GET_DPI':data={dpi:160};break;
       case 'OBR_PLAYER_GET_SELECTION':data={selection};break;
-      case 'OBR_VIEWPORT_GET_WIDTH':data={width:1000};break;
+      case 'OBR_VIEWPORT_GET_WIDTH':data={width:viewport.width};break;
       case 'OBR_VIEWPORT_GET_POSITION':data={position:{x:0,y:0}};break;
       case 'OBR_VIEWPORT_GET_SCALE':data={scale:1};break;
-      case 'OBR_VIEWPORT_GET_HEIGHT':data={height:800};break;
+      case 'OBR_VIEWPORT_GET_HEIGHT':data={height:viewport.height};break;
       case 'OBR_VIEWPORT_TRANSFORM_POINT':case 'OBR_VIEWPORT_INVERSE_TRANSFORM_POINT':data={point:m.point};break;
       case 'OBR_SCENE_ITEMS_ADD_ITEMS':records.push(...m.items);break;
       case 'OBR_SCENE_LOCAL_ADD_ITEMS':localRecords.push(...m.items);break;
@@ -178,7 +178,7 @@ test('Resize handle widens without changing font; corner changes font and dimens
   }finally{h.dom.window.close();}
 });
 
-test('Owlbear context menu opens anchored editor without registering an idle tool',async()=>{
+test('Owlbear context menu opens a spacious centered editor without registering an idle tool',async()=>{
   const h=setup({native:true});let seed;
   try{await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);h.$('save').click();await wait(()=>h.records.length===1);seed=h.records;}
   finally{h.dom.window.close();}
@@ -190,7 +190,7 @@ test('Owlbear context menu opens anchored editor without registering an idle too
     bg.reply('OBR_CONTEXT_MENU_EVENT_CLICK',{id:'club.gm-cards/quick-menu',context:{items:[bg.records[0]],selectionBounds:{center:{x:400,y:300}}}});
     await wait(()=>bg.requests.some(r=>r.id==='OBR_POPOVER_OPEN'));
     const pop=bg.requests.find(r=>r.id==='OBR_POPOVER_OPEN').data;
-    assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,Math.max(8,seed[0].position.x-seed[0].grid.offset.x));assert.equal(pop.hidePaper,true);assert.equal(pop.transformOrigin.horizontal,"LEFT");assert.equal(pop.disableClickAway,false);
+    assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,130);assert.equal(pop.anchorPosition.top,120);assert.equal(pop.width,740);assert.equal(pop.height,560);assert.equal(pop.hidePaper,true);assert.equal(pop.transformOrigin.horizontal,"LEFT");assert.equal(pop.disableClickAway,false);
     const oldHeight=bg.records[0].image.height;
     bg.records[0].text.richText=[{type:'paragraph',children:[{text:'Длинный текст '.repeat(300)}]}];
     bg.records[0].text.plainText='Длинный текст '.repeat(300);
@@ -509,7 +509,7 @@ test('Selected note preserves editor DOM when the scene updates without changing
   }finally{h.dom.window.close();}
 });
 
-test('Quick editor retains the final rapid edit and serializes popup resizing',async()=>{
+test('Quick editor retains the final rapid edit without resizing the popup',async()=>{
   const h=setup({native:true});let seed;
   try{
     await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
@@ -527,8 +527,8 @@ test('Quick editor retains the final rapid edit and serializes popup resizing',a
     await wait(()=>q.records[0].text.plainText.includes('Финал'));
     assert(q.records[0].text.plainText.includes('Меч'));
     assert(q.requests.filter(r=>r.id==='OBR_SCENE_ITEMS_UPDATE_ITEMS').length<=2);
-    assert(q.requests.filter(r=>r.id==='OBR_POPOVER_SET_WIDTH').length<=2);
-    assert(q.requests.filter(r=>r.id==='OBR_POPOVER_SET_HEIGHT').length<=2);
+    assert.equal(q.requests.filter(r=>r.id==='OBR_POPOVER_SET_WIDTH').length,0);
+    assert.equal(q.requests.filter(r=>r.id==='OBR_POPOVER_SET_HEIGHT').length,0);
     q.$('quickText').dispatchEvent(new q.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     await wait(()=>q.requests.some(r=>r.id==='OBR_POPOVER_CLOSE'));
   }finally{q.dom.window.close();}
@@ -672,4 +672,42 @@ test('Quick editor changes type without losing typed content or formatting',asyn
     await wait(()=>q.records[0].metadata['club.gm-cards/v1'].color==='purple'&&q.records[0].text.plainText==='Заметка');
     assert(q.records[0].text.richText[0].children[0].bold);
   }finally{q.dom.window.close();}
+});
+
+
+test('Editor dimensions depend only on viewport, not card scale, position or size',async()=>{
+  const h=setup({native:true});let seed;
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.$('save').click();await wait(()=>h.records.length===1);seed=h.records;
+  }finally{h.dom.window.close();}
+  const open=async(viewport,card)=>{
+    const bg=setup({native:true,page:'background',seed:[card],viewport});
+    try{
+      await wait(()=>bg.requests.some(r=>r.id==='OBR_SCENE_ITEMS_SUBSCRIBE'));
+      bg.reply('OBR_CONTEXT_MENU_EVENT_CLICK',{id:'club.gm-cards/quick-menu',context:{items:bg.records,selectionBounds:{center:card.position}}});
+      await wait(()=>bg.requests.some(r=>r.id==='OBR_POPOVER_OPEN'&&r.data.url.includes('quick.html')));
+      const {width,height,anchorPosition}=bg.requests.find(r=>r.id==='OBR_POPOVER_OPEN'&&r.data.url.includes('quick.html')).data;
+      return JSON.parse(JSON.stringify({width,height,...anchorPosition}));
+    }finally{bg.dom.window.close();}
+  };
+  const normal=await open({width:1280,height:800},seed[0]);
+  const zoomed=JSON.parse(JSON.stringify(seed[0]));zoomed.scale={x:4,y:4};zoomed.position={x:30,y:2000};zoomed.image.width=1120;zoomed.image.height=1940;
+  assert.deepEqual(await open({width:1280,height:800},zoomed),normal);
+  assert.deepEqual(normal,{width:740,height:560,left:270,top:120});
+  const small=await open({width:330,height:420},seed[0]);
+  assert(small.width<330&&small.height<420&&small.left>0&&small.top>0);
+});
+
+test('Standalone spacious editor uses local demo data and does not write to Owlbear',async()=>{
+  const d=setup({page:'quick',editorDemo:true});
+  try{
+    assert(d.doc.body.classList.contains('quick-demo'));assert(d.$('quickText').querySelector('table'));assert(!d.$('done').disabled);
+    d.$('quickText').value='**Заметка для проверки**';d.$('quickText').dispatchEvent(new d.w.Event('input',{bubbles:true}));
+    d.$('done').click();await wait(()=>d.$('quickStatus').textContent.includes('Сохранено'));
+    const saved=JSON.parse(d.w.localStorage.getItem('gm-cards:editor-demo:1'));
+    assert(saved.md.includes('Заметка для проверки'));assert(!d.requests.some(r=>r.id.startsWith('OBR_SCENE')));
+    d.$('quickColor').value='yellow';d.$('quickColor').dispatchEvent(new d.w.Event('change'));
+    await wait(()=>JSON.parse(d.w.localStorage.getItem('gm-cards:editor-demo:1')).color==='yellow');
+  }finally{d.dom.window.close();}
 });

@@ -1,19 +1,24 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="app.css?v=0.10.0"><title>GM Cards · текст</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="app.css?v=0.11.0"><title>GM Cards · текст карточки</title></head>
 <body class="quick-page">
-<main class="quick-shell">
+<main class="quick-shell" aria-label="Редактор карточки">
   <div class="quick-tools">
     <header class="quick-header">
-      <label class="quick-category" title="Тип карточки"><i></i><select id="quickColor" aria-label="Тип карточки" disabled><option value="red">Бой</option><option value="yellow">Детали</option><option value="orange">Нарратив</option><option value="purple">Товары</option></select></label><b id="quickTitle" hidden></b>
-      <span id="quickStatus" role="status">Подключение…</span>
-      <label class="quick-width" title="Ширина карточки"><select id="quickWidth" aria-label="Ширина карточки" disabled><option value="">Авто</option><option value="560">S</option><option value="800">M</option><option value="1120">L</option><option value="1440">XL</option></select></label>
-      <button id="quickEye" class="text-button" disabled title="Видимость карточки"></button>
-      <button id="done" class="text-button" disabled title="Сохранить и закрыть · Ctrl+Enter / Esc">✓</button>
+      <div class="quick-heading"><h1>Текст карточки</h1><p id="quickStatus" role="status">Подключение…</p></div>
+      <div class="quick-controls">
+        <label class="quick-category" title="Тип карточки"><i></i><select id="quickColor" aria-label="Тип карточки" disabled><option value="red">Бой</option><option value="yellow">Детали</option><option value="orange">Нарратив</option><option value="purple">Товары</option></select></label><b id="quickTitle" hidden></b>
+        <button id="quickEye" class="text-button" disabled title="Видимость карточки"></button>
+        <button id="done" class="text-button" disabled title="Сохранить и закрыть · Ctrl+Enter / Esc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg><span>Готово</span></button>
+      </div>
     </header>
     <div id="quickToolbar"></div>
   </div>
-  <div id="quickText" data-placeholder="Вставь текст или напиши заметку…"></div>
+  <div class="quick-paper"><div id="quickText" data-placeholder="Вставь текст или напиши заметку…"></div></div>
+  <footer class="quick-footer">
+    <label class="quick-width" title="Ширина карточки на игровом столе"><span>Ширина карточки</span><select id="quickWidth" aria-label="Ширина карточки" disabled><option value="">Авто</option><option value="560">S</option><option value="800">M</option><option value="1120">L</option><option value="1440">XL</option></select></label>
+    <span class="quick-shortcuts"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> / <kbd>Esc</kbd> <span>· Готово</span></span>
+  </footer>
 </main>
-<script src="quick.js?v=0.10.0" defer></script>
+<script src="quick.js?v=0.11.0" defer></script>
 </body></html>

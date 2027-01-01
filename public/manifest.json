@@ -1,15 +1,15 @@
 {
   "name": "GM Cards",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "manifest_version": 1,
   "description": "Цветные карточки мастера с визуальным редактором и таблицами.",
-  "icon": "https://dizel856.github.io/gm-cards/icon.svg?v=0.10.0",
+  "icon": "https://dizel856.github.io/gm-cards/icon.svg?v=0.11.0",
   "action": {
     "title": "GM Cards",
-    "icon": "https://dizel856.github.io/gm-cards/action-icon.svg?v=0.10.0",
-    "popover": "https://dizel856.github.io/gm-cards/palette.html?v=0.10.0",
+    "icon": "https://dizel856.github.io/gm-cards/action-icon.svg?v=0.11.0",
+    "popover": "https://dizel856.github.io/gm-cards/palette.html?v=0.11.0",
     "height": 382,
     "width": 328
   },
-  "background_url": "https://dizel856.github.io/gm-cards/background.html?v=0.10.0"
+  "background_url": "https://dizel856.github.io/gm-cards/background.html?v=0.11.0"
 }

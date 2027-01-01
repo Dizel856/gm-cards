@@ -8,7 +8,7 @@ export const TOOL_ID='club.gm-cards/tool';
 export const PLACE_MODE_ID='club.gm-cards/tool/place';
 export const ACTIONS_ID='club.gm-cards/card-actions';
 export const UI_CHANNEL='club.gm-cards/ui';
-export const VERSION='0.10.0';
+export const VERSION='0.11.0';
 export function nativeWidth(item){const w=item.metadata?.[KEY]?.manualWidth;return WIDTHS.includes(w)?w:null;}
 export async function requireGM(){
   if(await OBR.player.getRole()!=='GM'||!await OBR.scene.isReady())throw Error('Открой сцену в роли мастера.');
@@ -82,19 +82,19 @@ export async function createNative(state,md,visible=false,at=null){
   try{await OBR.player.select([item.id],true);}catch{}
   return item.id;
 }
-export async function openQuick(item,point){
+// The editor is a workspace, not a zoomed rendering of the scene item.
+export function quickEditorBox(vw,vh){
+  const margin=Math.min(20,Math.max(4,Math.floor(Math.min(vw,vh)*.035)));
+  const width=Math.max(1,Math.min(740,Math.floor(vw-2*margin)));
+  const height=Math.max(1,Math.min(560,Math.floor(vh-2*margin)));
+  return {width,height,left:Math.max(0,Math.floor((vw-width)/2)),top:Math.max(0,Math.floor((vh-height)/2)),margin};
+}
+export async function openQuick(item){
   if(!isGMCard(item))return false;
   await requireGM();
-  const [dpi,vw,vh]=await Promise.all([OBR.scene.grid.getDpi(),OBR.viewport.getWidth(),OBR.viewport.getHeight()]);
-  const rect=await screenRect(item,dpi,p=>OBR.viewport.transformPoint(p));
-  const toolbar=78,margin=8;
-  const width=Math.min(Math.max(160,vw-2*margin),Math.max(Math.min(340,vw-2*margin),Math.ceil(rect.width)));
-  const left=Math.max(margin,Math.min(rect.left,vw-width-margin));
-  const top=Math.max(margin,Math.min(rect.top-toolbar,vh-toolbar-100-margin));
-  const maxH=Math.max(150,vh-top-margin);
-  const height=Math.min(maxH,Math.max(toolbar+80,Math.ceil(rect.height)+toolbar));
+  const [vw,vh]=await Promise.all([OBR.viewport.getWidth(),OBR.viewport.getHeight()]);
+  const {width,height,left,top,margin}=quickEditorBox(vw,vh);
   const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v',VERSION);
-  for(const [k,v] of Object.entries({w:width,h:rect.height,maxW:vw-left-margin,maxH,ratio:rect.width/item.image.width}))url.searchParams.set(k,String(v));
   await OBR.popover.open({id:QUICK_ID,url:url.href,width,height,hidePaper:true,
     anchorReference:'POSITION',anchorPosition:{left,top},
     anchorOrigin:{horizontal:'LEFT',vertical:'TOP'},
