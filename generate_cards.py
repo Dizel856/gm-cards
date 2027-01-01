@@ -50,3 +50,25 @@ for shown in (True,False):
     d.ellipse((52,53,76,77),outline=(255,255,255,255),width=6)
     if not shown: d.line((26,25,102,103),fill=(255,255,255,255),width=8)
     im.resize((64,64),Image.Resampling.LANCZOS).save(dest/('toggle-eye.png' if shown else 'toggle-eye-off.png'),optimize=True)
+
+# 128 px, rendered at 4x before downsampling; high-contrast, recognisable
+# open/closed eye shapes rather than the former tiny thin outline.
+for shown in (True,False):
+    S=4
+    im=Image.new('RGBA',(128*S,128*S),(0,0,0,0)); d=ImageDraw.Draw(im)
+    def pts(p): return [(round(x*S),round(y*S)) for x,y in p]
+    def box(p): return tuple(round(x*S) for x in p)
+    bg=(26,48,39,255) if shown else (40,31,57,255)
+    fg=(180,255,210,255) if shown else (255,245,255,255)
+    edge=(129,230,174,255) if shown else (220,202,255,255)
+    d.rounded_rectangle(box((4,4,124,124)),radius=28*S,fill=bg,outline=edge,width=5*S)
+    # ellipse-like eye with sharp endpoints and a solid pupil.
+    import math
+    upper=[(x,64-29*math.sin(math.pi*(x-20)/88)**.74) for x in range(20,109)]
+    lower=[(x,64+29*math.sin(math.pi*(x-20)/88)**.74) for x in range(108,19,-1)]
+    d.line(pts(upper+lower+[upper[0]]),fill=fg,width=8*S,joint='curve')
+    d.ellipse(box((50,50,78,78)),fill=fg)
+    if not shown:
+        d.line(pts([(26,23),(102,105)]),fill=bg,width=16*S)
+        d.line(pts([(26,23),(102,105)]),fill=fg,width=9*S)
+    im.resize((128,128),Image.Resampling.LANCZOS).save(dest/('toggle-eye-v2.png' if shown else 'toggle-eye-off-v2.png'),optimize=True)

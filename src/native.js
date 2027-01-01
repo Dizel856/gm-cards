@@ -6,6 +6,10 @@ export const BASE=new URL('./',location.href);
 export const QUICK_ID='club.gm-cards/quick-edit';
 export const TOOL_ID='club.gm-cards/tool';
 export const MODE_ID='club.gm-cards/tool/edit';
+export const PLACE_MODE_ID='club.gm-cards/tool/place';
+export const ACTIONS_ID='club.gm-cards/card-actions';
+export const UI_CHANNEL='club.gm-cards/ui';
+export const VERSION='0.9.0';
 export function nativeWidth(item){const w=item.metadata?.[KEY]?.manualWidth;return WIDTHS.includes(w)?w:null;}
 export async function requireGM(){
   if(await OBR.player.getRole()!=='GM'||!await OBR.scene.isReady())throw Error('Открой сцену в роли мастера.');
@@ -66,13 +70,13 @@ export async function setNativeVisibility(id,wanted){
 }
 export const toggleNativeVisibility=id=>setNativeVisibility(id);
 
-export async function createNative(state,md,visible=false){
+export async function createNative(state,md,visible=false,at=null){
   await requireGM();
   if(!state.nativeHeight)throw Error('Слишком большая карточка.');
   const conf=configFor(state.color,state.fontSize,state.nativeRich,state.nativeHeight,state.nativePlain,BASE,state.width,state.manualWidth);
   await preflight(conf.image.url);
-  const [w,h]=await Promise.all([OBR.viewport.getWidth(),OBR.viewport.getHeight()]);
-  const position=await OBR.viewport.inverseTransformPoint({x:w*.55,y:h*.48});
+  let position=at;
+  if(!position){const [w,h]=await Promise.all([OBR.viewport.getWidth(),OBR.viewport.getHeight()]);position=await OBR.viewport.inverseTransformPoint({x:w*.55,y:h*.48});}
   const item=buildImage(conf.image,{dpi:160,offset:{x:state.width/2,y:state.nativeHeight/2}})
     .name(conf.name).layer('NOTE').textItemType('TEXT').text(conf.text).position(position).visible(visible).metadata({...conf.metadata,[KEY]:{...conf.metadata[KEY],source:visible?sharedSource(md,state.nativeRich)??null:null}}).locked(false).build();
   rememberSource(item.id,md,state.nativeRich);await OBR.scene.items.addItems([item]);
@@ -90,12 +94,33 @@ export async function openQuick(item,point){
   const top=Math.max(margin,Math.min(rect.top-toolbar,vh-toolbar-100-margin));
   const maxH=Math.max(150,vh-top-margin);
   const height=Math.min(maxH,Math.max(toolbar+80,Math.ceil(rect.height)+toolbar));
-  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.8.0');
+  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v',VERSION);
   for(const [k,v] of Object.entries({w:width,h:rect.height,maxW:vw-left-margin,maxH,ratio:rect.width/item.image.width}))url.searchParams.set(k,String(v));
   await OBR.popover.open({id:QUICK_ID,url:url.href,width,height,hidePaper:true,
     anchorReference:'POSITION',anchorPosition:{left,top},
     anchorOrigin:{horizontal:'LEFT',vertical:'TOP'},
     transformOrigin:{horizontal:'LEFT',vertical:'TOP'},
     disableClickAway:false,marginThreshold:margin});
+  await OBR.popover.close(ACTIONS_ID).catch(()=>{});
+  return true;
+}
+
+// A compact contextual toolbar uses the native selection; it doesn't intercept
+// dragging or change the user's active tool.
+export async function cardActionsPosition(item,dpi){
+  const [vw,vh,rect]=await Promise.all([OBR.viewport.getWidth(),OBR.viewport.getHeight(),screenRect(item,dpi,p=>OBR.viewport.transformPoint(p))]);
+  if(rect.left+rect.width<0||rect.left>vw||rect.top+rect.height<0||rect.top>vh)return null;
+  const w=Math.min(304,vw-16),h=48;if(w<200)return null;
+  const left=Math.max(8,Math.min(rect.left,vw-w-8));
+  const top=rect.top>=h+10?rect.top-h-8:Math.max(8,Math.min(rect.top+rect.height+8,vh-h-8));
+  return {width:w,height:h,left,top};
+}
+export async function openCardActions(item,box){
+  if(!isGMCard(item)||!box)return false;
+  const url=new URL('card-actions.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v',VERSION);
+  await OBR.popover.open({id:ACTIONS_ID,url:url.href,width:box.width,height:box.height,hidePaper:true,
+    anchorReference:'POSITION',anchorPosition:{left:box.left,top:box.top},
+    anchorOrigin:{horizontal:'LEFT',vertical:'TOP'},transformOrigin:{horizontal:'LEFT',vertical:'TOP'},
+    disableClickAway:false,marginThreshold:8});
   return true;
 }

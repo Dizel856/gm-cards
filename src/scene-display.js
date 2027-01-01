@@ -6,11 +6,12 @@ import {BASE} from './native.js';
 import {sourceFromItem,measureScene} from './ui-shared.js';
 import {cardLayout} from './card-layout.js';
 import {cardWorldPoint} from './geometry.js';
+import {cardDepths} from './card-depth.js';
 import {decodeRich} from './rich-source.js';
 import {toNativeRich,richToPlain} from './markdown.js';
 
 export const DISPLAY_KEY='club.gm-cards/display';
-const eyeSize=38,eyeInset=3;
+const eyeSize=56,eyeInset=6;
 function ratio(item,dpi){return dpi/(item.grid?.dpi||160);}
 function centerOffset(item,x,y,dpi){
   const f=ratio(item,dpi),r=(item.rotation||0)*Math.PI/180;
@@ -23,46 +24,46 @@ function pixelOffset(item,point,dpi){
   return {x:(Math.cos(r)*x+Math.sin(r)*y)/(f*item.scale.x),y:(-Math.sin(r)*x+Math.cos(r)*y)/(f*item.scale.y)};
 }
 function eyeCenter(item){
-  return {x:item.image.width-(item.grid?.offset?.x??item.image.width/2)-eyeInset,
-          y:-(item.grid?.offset?.y??item.image.height/2)+eyeInset+eyeSize/2};
+  return {x:item.image.width-(item.grid?.offset?.x??item.image.width/2)-eyeSize*.5+eyeInset,
+          y:-(item.grid?.offset?.y??item.image.height/2)-eyeSize*.25};
 }
 export function isEyeHit(item,point,dpi){
   if(!isGMCard(item)||!point)return false;
   const p=pixelOffset(item,point,dpi),c=eyeCenter(item);
   return Math.abs(p.x-c.x)<=eyeSize/2+5&&Math.abs(p.y-c.y)<=eyeSize/2+5;
 }
-function identity(item,kind,layer,position=item.position){
+function identity(item,kind,depth,position=item.position){
   return x=>x.name('GM Cards · '+kind).position(position).rotation(item.rotation).scale(item.scale)
-    .layer(layer).zIndex(item.zIndex+(kind==='eye'?4:kind.startsWith('text')?3:kind.startsWith('cell')?2:1)*.01)
+    .layer(item.layer).zIndex(depth[kind==='eye'?3:kind.startsWith('text')?2:kind.startsWith('cell')?1:0])
     .visible(true).locked(true).disableHit(true).disableAutoZIndex(true)
     .attachedTo(item.id).disableAttachmentBehavior(['VISIBLE','LOCKED','COPY'])
     .metadata({[DISPLAY_KEY]:{id:item.id,kind}});
 }
-function displayFor(item,gm,dpi,layoutForItem){
+function displayFor(item,gm,dpi,depth,layoutForItem){
   if(!gm&&!item.visible)return [];
   const p=PALETTES[item.metadata[KEY].color],f=ratio(item,dpi),w=item.image.width,h=item.image.height;
   // The original is still fully interactive. The opaque, text-free local
   // mirror replaces its translucent (or blank) native presentation.
-  const paper=identity(item,'paper',item.layer)(buildImage(item.image,item.grid)).build();
+  const paper=identity(item,'paper',depth)(buildImage(item.image,item.grid)).build();
   const {rich,font,layout}=layoutForItem(item),result=[paper];
   const style=(size,bold=false)=>({fontFamily:'Roboto',fontWeight:bold?700:400,fontSize:size*f,lineHeight:1.38,
     textAlign:'LEFT',textAlignVertical:'TOP',padding:0,fillColor:p.ink,fillOpacity:1,strokeColor:p.ink,strokeOpacity:0,strokeWidth:0});
   // Very large legacy notes keep a single safe fallback rather than thousands of local objects.
   if(layout.runs.length+layout.cells.length>320){
     const native=toNativeRich(rich);
-    result.push(identity(item,'text:0','TEXT',cardWorldPoint(item,PADDING,PADDING,dpi))(buildText()).text({
+    result.push(identity(item,'text:0',depth,cardWorldPoint(item,PADDING,PADDING,dpi))(buildText()).text({
       type:'RICH',richText:native,plainText:richToPlain(native),width:(w-PADDING*2)*f,height:Math.max(1,h-PADDING*2)*f,style:style(font)
     }).build());
   }else{
     // Owlbear rectangles and text both use their upper-left origin.
     layout.cells.forEach((c,i)=>{
-      result.push(identity(item,'cell:'+i,'TEXT',cardWorldPoint(item,c.x,c.y,dpi))(buildShape())
+      result.push(identity(item,'cell:'+i,depth,cardWorldPoint(item,c.x,c.y,dpi))(buildShape())
         .shapeType('RECTANGLE').width(c.w*f).height(c.h*f).fillColor(p.ink).fillOpacity(c.header ? .12 : c.alt ? .045 : 0)
         .strokeColor(p.ink).strokeOpacity(.32).strokeWidth(Math.max(.5,f)).build());
     });
     layout.runs.forEach((r,i)=>{
       const leaf={text:r.text,...(r.bold?{bold:true}:{}),...(r.italic?{italic:true}:{}),...(r.underline?{underline:true}:{})};
-      result.push(identity(item,'text:'+i,'TEXT',cardWorldPoint(item,r.x,r.y,dpi))(buildText()).text({
+      result.push(identity(item,'text:'+i,depth,cardWorldPoint(item,r.x,r.y,dpi))(buildText()).text({
         type:r.italic||r.underline?'RICH':'PLAIN',richText:[{type:'paragraph',children:[leaf]}],plainText:r.text,
         // Each run is already a single wrapped line. AUTO prevents Owlbear
         // from wrapping it again using slightly different font metrics.
@@ -71,9 +72,9 @@ function displayFor(item,gm,dpi,layoutForItem){
     });
   }
   if(gm){
-    const c=eyeCenter(item),image={url:new URL('cards/'+(item.visible?'toggle-eye.png':'toggle-eye-off.png'),BASE).href,width:64,height:64,mime:'image/png'};
-    const grid={dpi:(item.grid?.dpi||160)*64/eyeSize,offset:{x:32,y:32}};
-    result.push(identity(item,'eye','TEXT',centerOffset(item,c.x,c.y,dpi))(buildImage(image,grid)).build());
+    const c=eyeCenter(item),image={url:new URL('cards/'+(item.visible?'toggle-eye-v2.png':'toggle-eye-off-v2.png'),BASE).href,width:128,height:128,mime:'image/png'};
+    const grid={dpi:(item.grid?.dpi||160)*128/eyeSize,offset:{x:64,y:64}};
+    result.push(identity(item,'eye',depth,centerOffset(item,c.x,c.y,dpi))(buildImage(image,grid)).build());
   }
   return result;
 }
@@ -88,12 +89,13 @@ export function createDisplaySync(){
   const cache=new Map();
   function snapshot(items,gm,dpi){
     const cards=items.filter(i=>isGMCard(i)&&(gm||i.visible)).sort((a,b)=>a.id.localeCompare(b.id));
-    const entries=cards.map(item=>({item,content:contentKey(item),geometry:geometryKey(item)}));
-    return {entries,gm,dpi,signature:JSON.stringify([gm,dpi,entries.map(e=>[e.item.id,e.content,e.geometry])]),generation};
+    const depths=cardDepths(cards);
+    const entries=cards.map(item=>({item,depth:depths.get(item.id),content:contentKey(item),geometry:geometryKey(item)}));
+    return {entries,gm,dpi,signature:JSON.stringify([gm,dpi,entries.map(e=>[e.item.id,e.content,e.geometry,e.depth])]),generation};
   }
   function desiredFor({entries,gm,dpi}){
     const seen=new Set(),desired=[];
-    for(const {item,content,geometry} of entries){
+    for(const {item,content,geometry,depth} of entries){
       seen.add(item.id);
       let entry=cache.get(item.id);
       try{
@@ -102,8 +104,8 @@ export function createDisplaySync(){
           entry={content,rich,font,layout:cardLayout(rich,item.image.width,font,measureScene)};
           cache.set(item.id,entry);
         }
-        const transform=JSON.stringify([gm,dpi,geometry]);
-        if(entry.transform!==transform){entry.display=displayFor(item,gm,dpi,()=>entry);entry.transform=transform;}
+        const transform=JSON.stringify([gm,dpi,geometry,depth]);
+        if(entry.transform!==transform){entry.display=displayFor(item,gm,dpi,depth,()=>entry);entry.transform=transform;}
         desired.push(...entry.display);
       }catch(e){cache.delete(item.id);console.warn('GM Cards note:',item.id,e);}
     }

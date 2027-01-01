@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="app.css?v=0.8.0"><title>GM Cards · текст</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="app.css?v=0.9.0"><title>GM Cards · текст</title></head>
 <body class="quick-page">
 <main class="quick-shell">
   <div class="quick-tools">
     <header class="quick-header">
-      <span class="quick-category"><i></i><b id="quickTitle">Карточка</b></span>
+      <label class="quick-category" title="Тип карточки"><i></i><select id="quickColor" aria-label="Тип карточки" disabled><option value="red">Бой</option><option value="yellow">Детали</option><option value="orange">Нарратив</option><option value="purple">Товары</option></select></label><b id="quickTitle" hidden></b>
       <span id="quickStatus" role="status">Подключение…</span>
       <label class="quick-width" title="Ширина карточки"><select id="quickWidth" aria-label="Ширина карточки" disabled><option value="">Авто</option><option value="560">S</option><option value="800">M</option><option value="1120">L</option><option value="1440">XL</option></select></label>
       <button id="quickEye" class="text-button" disabled title="Видимость карточки"></button>
@@ -15,5 +15,5 @@
   </div>
   <div id="quickText" data-placeholder="Вставь текст или напиши заметку…"></div>
 </main>
-<script src="quick.js?v=0.8.0" defer></script>
+<script src="quick.js?v=0.9.0" defer></script>
 </body></html>

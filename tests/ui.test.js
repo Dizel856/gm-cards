@@ -4,9 +4,9 @@ import {JSDOM,VirtualConsole} from 'jsdom';
 import {readFileSync} from 'node:fs';
 const html=readFileSync('dist/index.html','utf8'), bundle=readFileSync('dist/app.js','utf8');
 const wait=async(predicate)=>{for(let i=0;i<300;i++){if(predicate())return;await new Promise(r=>setTimeout(r,10));}throw Error('Timed out waiting');};
-function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''}={}){
+function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId='',modern=false}={}){
   const origin='https://www.owlbear.rodeo';
-  const url='https://example.github.io/gm-cards/'+page+'.html'+(native?'?obrref='+Buffer.from(origin+' room-id').toString('base64url'):'')+(cardId?'&card='+encodeURIComponent(cardId):'');
+  const url='https://example.github.io/gm-cards/'+page+'.html?'+(native?'obrref='+Buffer.from(origin+' room-id').toString('base64url')+'&':'')+(!modern?'legacy=1&':'')+(cardId?'card='+encodeURIComponent(cardId):'');
   const errors=[];
   const vc=new VirtualConsole();
   vc.on('jsdomError',e=>errors.push(e));
@@ -17,17 +17,29 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
   w.confirm=()=>true;
   w.Image=class{set src(v){this.url=v;w.setTimeout(()=>this.onload?.(),0);}};
   const records=JSON.parse(JSON.stringify(seed)),localRecords=[],requests=[],reply=(id,data)=>w.dispatchEvent(new w.MessageEvent('message',{origin,data:{id,data}}));
-  let selection=[];
+  let selection=[],activeTool='rodeo.owlbear.tools/move',activeMode='rodeo.owlbear.tools/move/default';const popovers=new Map();
   w.postMessage=(message)=>{
     requests.push(message);
     let data={};const m=message.data;
     switch(message.id){
-      case 'OBR_TOOL_ACTIVATE':case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_POPOVER_OPEN':case 'OBR_POPOVER_SET_WIDTH':case 'OBR_POPOVER_SET_HEIGHT':case 'OBR_POPOVER_CLOSE':case 'OBR_BROADCAST_SEND_MESSAGE':break;
+      case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_BROADCAST_SEND_MESSAGE':case 'OBR_ACTION_CLOSE':break;
+      case 'OBR_TOOL_GET_ACTIVE':data={id:activeTool};break;
+      case 'OBR_TOOL_MODE_GET_ACTIVE':data={id:activeMode};break;
+      case 'OBR_TOOL_ACTIVATE':activeTool=m.id;break;
+      case 'OBR_TOOL_MODE_ACTIVATE':activeMode=m.modeId;break;
+      case 'OBR_NOTIFICATION_SHOW':data={id:'notice'};break;
+      case 'OBR_POPOVER_OPEN':popovers.set(m.id,m);break;
+      case 'OBR_POPOVER_GET_WIDTH':data={width:popovers.get(m.id)?.width};break;
+      case 'OBR_POPOVER_SET_WIDTH':if(popovers.has(m.id))popovers.get(m.id).width=m.width;break;
+      case 'OBR_POPOVER_SET_HEIGHT':if(popovers.has(m.id))popovers.get(m.id).height=m.height;break;
+      case 'OBR_POPOVER_CLOSE':popovers.delete(m.id);break;
       case 'OBR_PLAYER_GET_ROLE':data={role:isGM?'GM':'PLAYER'};break;
       case 'OBR_SCENE_IS_READY':data={ready:true};break;
       case 'OBR_SCENE_GRID_GET_DPI':data={dpi:160};break;
       case 'OBR_PLAYER_GET_SELECTION':data={selection};break;
       case 'OBR_VIEWPORT_GET_WIDTH':data={width:1000};break;
+      case 'OBR_VIEWPORT_GET_POSITION':data={position:{x:0,y:0}};break;
+      case 'OBR_VIEWPORT_GET_SCALE':data={scale:1};break;
       case 'OBR_VIEWPORT_GET_HEIGHT':data={height:800};break;
       case 'OBR_VIEWPORT_TRANSFORM_POINT':case 'OBR_VIEWPORT_INVERSE_TRANSFORM_POINT':data={point:m.point};break;
       case 'OBR_SCENE_ITEMS_ADD_ITEMS':records.push(...m.items);break;
@@ -48,7 +60,7 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
   if(native)reply('OBR_READY',{ref:'test-ref',userId:'gm-id'});
   const $=id=>doc.getElementById(id);
   const input=md=>{$('body').value=md;$('body').dispatchEvent(new w.Event('input',{bubbles:true}));};
-  return {dom,w,$,input,records,localRecords,requests,errors,doc,reply};
+  return {dom,w,$,input,records,localRecords,requests,errors,doc,reply,popovers,get activeTool(){return activeTool;},get activeMode(){return activeMode;}};
 }
 test('Standalone: pasted markdown, four colors, create, edit, save on reload, delete',async()=>{
   const one=setup();
@@ -515,5 +527,137 @@ test('Quick editor retains the final rapid edit and serializes popup resizing',a
     assert(q.requests.filter(r=>r.id==='OBR_POPOVER_SET_HEIGHT').length<=2);
     q.$('quickText').dispatchEvent(new q.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     await wait(()=>q.requests.some(r=>r.id==='OBR_POPOVER_CLOSE'));
+  }finally{q.dom.window.close();}
+});
+
+test('Modern demo palette creates a new card at the chosen location, never recolors existing notes; contextual actions edit the selected card',async()=>{
+  const h=setup({modern:true});
+  try{
+    assert(h.$('editor').hidden&&!h.$('demoPalette').hidden);
+    const choose=kind=>h.doc.querySelector('#demoPaletteColors [data-color="'+kind+'"]').click();
+    const place=(x,y)=>h.$('board').dispatchEvent(new h.w.MouseEvent('pointerdown',{button:0,clientX:x,clientY:y,bubbles:true,cancelable:true}));
+    choose('red');assert.equal(h.doc.querySelectorAll('.board-card').length,0);
+    place(500,250);
+    await wait(()=>h.doc.querySelector('.inline-editor'));
+    const first=h.doc.querySelector('.inline-editor');first.value='## Бой\n\n**Урон:** 4';first.dispatchEvent(new h.w.Event('input',{bubbles:true}));
+    first.dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert.equal(h.doc.querySelectorAll('.board-card').length,1);
+    const old=JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'))[0];
+    choose('purple');assert.equal(JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'))[0].color,'red');
+    place(650,360);await wait(()=>h.doc.querySelectorAll('.board-card').length===2&&h.doc.querySelector('.inline-editor'));
+    const current=h.doc.querySelector('.board-card.is-editing');
+    current.querySelector('.card-action-color[aria-label="Детали"]').click();
+    current.querySelector('.card-action-eye').click();
+    const editor=current.querySelector('.inline-editor');editor.value='| Товар | Цена |\n| --- | --- |\n| Меч | 15 |';editor.dispatchEvent(new h.w.Event('input',{bubbles:true}));
+    editor.dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    assert(current.querySelector('.card-content table'));
+    const notes=JSON.parse(h.w.localStorage.getItem('gm-cards:demo:1'));
+    assert.equal(notes[0].id,old.id);assert.equal(notes[0].color,'red');assert.equal(notes[1].color,'yellow');assert.equal(notes[1].visible,true);
+    current.querySelector('.card-action-edit').click();assert(current.querySelector('.inline-editor'));
+  }finally{h.dom.window.close();}
+});
+
+test('Production palette sends a local new placement intent rather than updating selection',async()=>{
+  const p=setup({native:true,page:'palette',modern:true});
+  try{
+    await wait(()=>!p.$('paletteSection').hidden);
+    p.doc.querySelector('[data-color="orange"]').click();
+    await wait(()=>p.requests.some(r=>r.id==='OBR_BROADCAST_SEND_MESSAGE'&&r.data.channel==='club.gm-cards/ui'));
+    const event=p.requests.find(r=>r.id==='OBR_BROADCAST_SEND_MESSAGE'&&r.data.channel==='club.gm-cards/ui').data;
+    assert.equal(event.data.kind,'place');assert.equal(event.data.color,'orange');assert.equal(event.options.destination,'LOCAL');
+    assert(!p.requests.some(r=>r.id==='OBR_SCENE_ITEMS_UPDATE_ITEMS'));
+  }finally{p.dom.window.close();}
+});
+
+test('Placement mode is transient, creates at world click, restores original Move and opens card editor',async()=>{
+  const b=setup({native:true,page:'background'});
+  try{
+    await wait(()=>b.requests.some(r=>r.id==='OBR_BROADCAST_SUBSCRIBE'&&r.data.channel==='club.gm-cards/ui'));
+    const channel='OBR_BROADCAST_MESSAGE_club.gm-cards/ui';
+    b.reply(channel,{data:{kind:'place',nonce:'placement-1',color:'purple'}});
+    await wait(()=>b.requests.some(r=>r.id==='OBR_TOOL_MODE_ACTIVATE'&&r.data.modeId==='club.gm-cards/tool/place'));
+    assert.equal(b.records.length,0);
+    b.reply('OBR_TOOL_MODE_EVENT_TOOL_CLICK',{id:'club.gm-cards/tool/place',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/place',metadata:{}},event:{pointerPosition:{x:327,y:518}}});
+    await wait(()=>b.records.length===1&&b.requests.some(r=>r.id==='OBR_POPOVER_OPEN'&&r.data.url.includes('quick.html')));
+    const item=b.records[0];assert.equal(item.position.x,327);assert.equal(item.position.y,518);assert.equal(item.metadata['club.gm-cards/v1'].color,'purple');assert.equal(item.visible,false);
+    assert.equal(b.activeTool,'rodeo.owlbear.tools/move');
+    assert.equal(b.activeMode,'rodeo.owlbear.tools/move/default');
+    assert.equal(b.records.length,1);
+    await wait(()=>b.requests.some(r=>r.id==='OBR_BROADCAST_SEND_MESSAGE'&&r.data.data?.kind==='placement-done'));
+    await new Promise(r=>setTimeout(r,30));
+    b.reply(channel,{data:{kind:'place',nonce:'placement-2',color:'red'}});
+    await wait(()=>b.requests.filter(r=>r.id==='OBR_TOOL_MODE_ACTIVATE'&&r.data.modeId==='club.gm-cards/tool/place').length===2);
+    b.reply('OBR_TOOL_MODE_EVENT_KEY_DOWN',{id:'club.gm-cards/tool/place',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/place',metadata:{}},event:{key:'Escape',code:'Escape'}});
+    await wait(()=>b.activeTool==='rodeo.owlbear.tools/move');
+    assert.equal(b.records.length,1);
+  }finally{b.dom.window.close();}
+});
+
+test('Native Move selection opens contextual actions; color and eye update targeted card, editing opens quick window',async()=>{
+  const h=setup({native:true});let seed;
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.input('Первая');h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    h.$('new').click();h.input('Вторая');h.$('save').click();await wait(()=>h.records.length===2&&!h.$('save').disabled);seed=h.records;
+  }finally{h.dom.window.close();}
+  const bg=setup({native:true,page:'background',seed});
+  try{
+    await wait(()=>bg.localRecords.length>=6);
+    bg.reply('OBR_PLAYER_EVENT_CHANGE',{player:{role:'GM',selection:[seed[0].id]}});
+    await wait(()=>bg.requests.some(r=>r.id==='OBR_POPOVER_OPEN'&&r.data.url.includes('card-actions.html')));
+    assert(!bg.requests.some(r=>r.id==='OBR_TOOL_ACTIVATE'),'selection must not change tools');
+    const pop=bg.requests.find(r=>r.id==='OBR_POPOVER_OPEN'&&r.data.url.includes('card-actions.html'));
+    assert(pop.data.url.includes(seed[0].id));
+    bg.reply('OBR_PLAYER_EVENT_CHANGE',{player:{role:'GM',selection:[]}});
+    await wait(()=>!bg.popovers.has('club.gm-cards/card-actions'));
+  }finally{bg.dom.window.close();}
+  const a=setup({native:true,page:'card-actions',seed,cardId:seed[0].id});
+  try{
+    await wait(()=>!a.doc.querySelector('.card-action-edit').disabled);
+    a.doc.querySelector('.card-action-color[aria-label="Товары"]').click();await wait(()=>a.records[0].metadata['club.gm-cards/v1'].color==='purple'&&!a.doc.querySelector('.card-action-eye').disabled);
+    assert.equal(a.records[1].metadata['club.gm-cards/v1'].color,'red');
+    a.doc.querySelector('.card-action-eye').click();await wait(()=>a.records[0].visible&&!a.doc.querySelector('.card-action-edit').disabled);
+    assert.equal(a.records[1].visible,false);
+    a.doc.querySelector('.card-action-edit').click();await wait(()=>a.requests.some(r=>r.id==='OBR_POPOVER_OPEN'&&r.data.url.includes('quick.html')));
+    assert(!a.requests.some(r=>r.id==='OBR_TOOL_ACTIVATE'));
+  }finally{a.dom.window.close();}
+});
+
+test('Overlapping cards share their anchor layer and disjoint depth groups, including equal anchor depth',async()=>{
+  const h=setup({native:true});let seed;
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.input('Нижняя\n\n| Товар | Цена |\n| --- | --- |\n| Меч | 15 |');h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    h.$('new').click();h.input('Верхняя');h.$('save').click();await wait(()=>h.records.length===2&&!h.$('save').disabled);seed=JSON.parse(JSON.stringify(h.records));
+  }finally{h.dom.window.close();}
+  seed[0].position={x:250,y:200};seed[1].position={x:250,y:200};
+  seed[0].zIndex=100;seed[1].zIndex=101;
+  const bg=setup({native:true,page:'background',seed});
+  try{
+    await wait(()=>bg.localRecords.length>=10);
+    const parts=id=>bg.localRecords.filter(r=>r.attachedTo===id);
+    assert(bg.localRecords.every(r=>r.layer==='NOTE'));
+    const upper=parts(seed[1].id),lower=parts(seed[0].id);
+    assert(Math.max(...lower.map(r=>r.zIndex))<Math.min(...upper.map(r=>r.zIndex)));
+    assert(lower.some(r=>r.type==='SHAPE')&&lower.some(r=>r.type==='TEXT'));
+    bg.records[0].zIndex=101;
+    bg.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:bg.records});
+    await wait(()=>Math.min(...parts(seed[0].id).map(r=>r.zIndex))>101);
+    const sorted=[...seed].sort((a,b)=>a.id.localeCompare(b.id));
+    assert(Math.max(...parts(sorted[0].id).map(r=>r.zIndex))<Math.min(...parts(sorted[1].id).map(r=>r.zIndex)));
+  }finally{bg.dom.window.close();}
+});
+
+test('Quick editor changes type without losing typed content or formatting',async()=>{
+  const h=setup({native:true});let seed;
+  try{await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);seed=h.records;}
+  finally{h.dom.window.close();}
+  const q=setup({native:true,page:'quick',seed,cardId:seed[0].id});
+  try{
+    await wait(()=>!q.$('quickText').disabled);
+    q.$('quickText').value='**Заметка**';q.$('quickText').dispatchEvent(new q.w.Event('input',{bubbles:true}));
+    q.$('quickColor').value='purple';q.$('quickColor').dispatchEvent(new q.w.Event('change'));
+    await wait(()=>q.records[0].metadata['club.gm-cards/v1'].color==='purple'&&q.records[0].text.plainText==='Заметка');
+    assert(q.records[0].text.richText[0].children[0].bold);
   }finally{q.dom.window.close();}
 });

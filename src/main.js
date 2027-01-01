@@ -1,12 +1,13 @@
 import OBR from '@owlbear-rodeo/sdk';
 import {paintEye} from './visibility.js';
+import {cardControls,fillPalette} from './card-controls.js';
 import {mountToolbar,focusEnd} from './editor-toolbar.js';
 import {KEY,WIDTH,PADDING,WIDTHS,PALETTES,FONT_SIZE,clamp,isGMCard} from './model.js';
 import {renderRich,stateFor,localRead,localWrite,sourceFromItem} from './ui-shared.js';
 import {createNative,writeExisting,nativeWidth,requireGM,TOOL_ID,setNativeVisibility,changeNativeColor} from './native.js';
 
 const $=id=>document.getElementById(id),body=$('body'),widthSelect=$('width'),visible=$('visible'),save=$('save'),remove=$('remove'),load=$('load'),newBtn=$('new');
-const demo=!OBR.isAvailable,prefKey='gm-cards:preferences:1',demoKey='gm-cards:demo:1';
+const demo=!OBR.isAvailable,modern=demo&&!new URLSearchParams(location.search).has('legacy'),prefKey='gm-cards:preferences:1',demoKey='gm-cards:demo:1';
 const prefs=localRead(prefKey,{});
 let color=Object.hasOwn(PALETTES,prefs.color)?prefs.color:'red',editing=null,ready=demo,gm=demo,busy=false,sceneReady=demo,previewState=null;
 let fontSize=FONT_SIZE,manualWidth=null,inlineEditing=null,autoTimer=null,autoPending=Promise.resolve(),autoDirty=false,autoInFlight=0,selectionEpoch=0;
@@ -38,7 +39,7 @@ function decorate(target,state,ratio=1,placeholder=false){
 }
 function paintCard(card,c,content,st=stateFor(c.md,c.color,c.fontSize,c.manualWidth)){
   decorate(content,st,c.scale,true);content.style.minHeight=c.minHeight?c.minHeight*c.scale+'px':'0';
-  card.style.width=st.width*c.scale+'px';card.style.left=c.x+'px';card.style.top=c.y+'px';
+  card.style.width=st.width*c.scale+'px';card.style.left=c.x+'px';card.style.top=c.y+'px';if(modern)card.classList.toggle('actions-below',c.y-($('board').scrollTop||0)<60);
 }
 function resizePreview(){
   const w=$('preview').clientWidth-18;
@@ -211,7 +212,7 @@ function makeHandles(card,c,content){
       const newW=st.width*c.scale,newH=card.getBoundingClientRect().height||Math.max(st.actual,c.minHeight||0)*c.scale;
       c.x=sx<0?Math.max(0,start.x+start.w-newW):start.x;
       c.y=sy<0?Math.max(0,start.y+start.ht-newH):start.y;
-      card.style.left=c.x+'px';card.style.top=c.y+'px';
+      card.style.left=c.x+'px';card.style.top=c.y+'px';if(modern)card.classList.toggle('actions-below',c.y-($('board').scrollTop||0)<60);
     }
     h.addEventListener('pointerdown',e=>{
       if(e.button!==0||inlineEditing)return;e.preventDefault();e.stopPropagation();loadForm(c);
@@ -246,7 +247,7 @@ function openInline(c,card){
     if(!st.height){notice('Слишком длинная карточка. Раздели текст.',true);input.focus();return;}
     c.md=input.value;persistDemo();finished=true;inlineEditing=null;card.classList.remove('is-editing');
     card.removeEventListener('focusout',onBlur);card.removeEventListener('keydown',onKey);document.removeEventListener('pointerdown',outside,true);
-    paintCard(card,c,content,st);loadForm(c);notice('Текст сохранён.');
+    paintCard(card,c,content,st);loadForm(c);notice(modern?'':'Текст сохранён.');
   }
   function changed(){resize();if(stateFor(input.value,c.color,c.fontSize,c.manualWidth).height){c.md=input.value;persistDemo();}}
   function onBlur(e){if(e.relatedTarget&&card.contains(e.relatedTarget))return;finish();}
@@ -260,6 +261,24 @@ function openInline(c,card){
   input.addEventListener('blur',onBlur);card.addEventListener('focusout',onBlur);document.addEventListener('pointerdown',outside,true);
   resize();focusEnd(input);
 }
+let armedColor=null;
+function armDemo(color){
+  armedColor=color;$('board').classList.toggle('placing',!!color);
+  for(const tile of $('demoPaletteColors').children)tile.classList.toggle('armed',tile.dataset.color===color);
+  notice(color?'Кликни на столе · Esc — отмена':'');
+}
+function demoPosition(e){
+  const board=$('board'),rect=board.getBoundingClientRect();
+  return {x:e.clientX-rect.left+board.scrollLeft,y:e.clientY-rect.top+board.scrollTop};
+}
+function createAt(kind,point,md=''){
+  if(!Object.hasOwn(PALETTES,kind)||inlineEditing)return;
+  armDemo(null);const st=stateFor(md,kind,FONT_SIZE,null);
+  const c={id:globalThis.crypto?.randomUUID?.()??String(Date.now()),color:kind,fontSize:FONT_SIZE,md,visible:false,manualWidth:null,scale:.6,
+    x:Math.max(0,point.x-st.width*.3),y:Math.max(0,point.y-st.actual*.3)};
+  demoCards.push(c);editing=c.id;persistDemo();renderBoard();
+  const element=$('board').querySelector('[data-id="'+c.id+'"]');if(element)openInline(c,element);
+}
 function renderBoard(){
   const board=$('board');board.querySelectorAll('.board-card').forEach(e=>e.remove());$('emptyBoard').hidden=demoCards.length>0;
   for(const c of demoCards){
@@ -269,20 +288,45 @@ function renderBoard(){
     card.append(content);paintCard(card,c,content);
     const flag=document.createElement('button');flag.type='button';flag.className='card-visibility';paintEye(flag,c.visible);card.append(flag);
     flag.addEventListener('pointerdown',e=>e.stopPropagation());flag.addEventListener('mousedown',e=>e.preventDefault());flag.addEventListener('dblclick',e=>e.stopPropagation());flag.addEventListener('click',e=>{e.stopPropagation();c.visible=!c.visible;paintEye(flag,c.visible);persistDemo();if(editing===c.id)visible.checked=c.visible;else loadForm(c);});
+    if(modern){
+      const controls=cardControls({
+        onEdit:()=>{if(inlineEditing===c.id){card.querySelector('.inline-editor')?.focus();return;}openInline(c,card);},
+        onEye:()=>{c.visible=!c.visible;paintEye(flag,c.visible);controls.paint(c.color,c.visible);if(editing===c.id)visible.checked=c.visible;persistDemo();},
+        onColor:next=>{
+          if(!Object.hasOwn(PALETTES,next))return;
+          c.color=next;const p=PALETTES[next];card.setAttribute('aria-label',p.full+' — карточка. Двойной клик для текста.');
+          if(inlineEditing===c.id){Object.assign(content.style,{color:p.ink,backgroundColor:p.paper});content.style.setProperty('--note-accent',p.accent);content.style.setProperty('--note-symbol',JSON.stringify(p.symbol));}
+          else paintCard(card,c,content);
+          controls.paint(c.color,c.visible);if(editing===c.id)color=next;persistDemo();
+        },
+        onDelete:()=>{
+          if(inlineEditing===c.id){card.querySelector('.inline-editor')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}
+          if(!window.confirm('Удалить эту карточку?'))return;
+          demoCards=demoCards.filter(x=>x.id!==c.id);if(editing===c.id)editing=null;persistDemo();renderBoard();
+        }
+      });
+      controls.paint(c.color,c.visible);
+      controls.root.addEventListener('pointerdown',e=>e.stopPropagation());
+      controls.root.addEventListener('mousedown',e=>e.preventDefault());
+      controls.root.addEventListener('dblclick',e=>e.stopPropagation());
+      controls.root.addEventListener('click',e=>e.stopPropagation());
+      flag.addEventListener('click',()=>controls.paint(c.color,c.visible));
+      card.append(controls.root);
+    }
     makeHandles(card,c,content);
-    card.addEventListener('dblclick',e=>{if(!e.target.closest('.resize-handle')&&!inlineEditing){e.preventDefault();openInline(c,card);}});
+    card.addEventListener('dblclick',e=>{if(!e.target.closest('.resize-handle,.card-actions-bar,.card-visibility')&&!inlineEditing){e.preventDefault();openInline(c,card);}});
     card.addEventListener('keydown',e=>{if(e.target===card&&e.key==='Enter'){e.preventDefault();openInline(c,card);}});
     card.addEventListener('pointerdown',e=>{
-      if(e.button!==0||e.target.closest('.resize-handle')||inlineEditing)return;
+      if(e.button!==0||e.target.closest('.resize-handle,.card-actions-bar')||inlineEditing)return;
       // A simple click must not replace the DOM, otherwise the second click never fires.
       loadForm(c);
       const sx=e.clientX,sy=e.clientY,ox=c.x,oy=c.y;let moved=false;
       const move=frameBatch(ev=>{const dx=ev.clientX-sx,dy=ev.clientY-sy;if(Math.abs(dx)+Math.abs(dy)>4&&!moved){moved=true;try{card.setPointerCapture(e.pointerId);}catch{}}
         if(moved){c.x=Math.max(0,ox+dx);c.y=Math.max(0,oy+dy);card.style.transform='translate3d('+(c.x-ox)+'px,'+(c.y-oy)+'px,0)';card.classList.add('dragging');}});
-      function up(){move.flush();card.classList.remove('dragging');card.style.transform='';card.style.left=c.x+'px';card.style.top=c.y+'px';window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);if(moved)persistDemo();}
+      function up(){move.flush();card.classList.remove('dragging');card.style.transform='';card.style.left=c.x+'px';card.style.top=c.y+'px';if(modern)card.classList.toggle('actions-below',c.y-($('board').scrollTop||0)<60);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);if(moved)persistDemo();}
       window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
     });
-    card.addEventListener('click',e=>{if(!inlineEditing&&!e.target.closest('.resize-handle'))loadForm(c);});
+    card.addEventListener('click',e=>{if(!inlineEditing&&!e.target.closest('.resize-handle,.card-actions-bar'))loadForm(c);});
     board.append(card);
   }
 }
@@ -301,12 +345,25 @@ if(demo){
   $('hint').textContent='Двойной клик — текст прямо на столе. Боковая панель нужна только для создания и настроек.';
   $('example').addEventListener('click',()=>{resetForm();$('advanced').open=true;body.value='## Гаррет Вейл\n\n**Раны:** 4 · **Шок:** 3\n\n- Защита: 2\n- Стойкость: 4\n- Оружие: нож\n\n---\n\n*При серьёзном ранении пытается сбежать.*';updatePreview();});
   const board=$('board');
+  if(modern){
+    document.body.classList.add('modern');$('editor').hidden=true;$('demoPalette').hidden=false;
+    fillPalette($('demoPaletteColors'),armDemo,{drag:true});
+    $('example').hidden=true;
+    $('emptyBoard').textContent='Выбери цвет карточки или перетащи её сюда.';
+    board.addEventListener('pointerdown',e=>{
+      if(!armedColor||e.button!==0)return;
+      e.preventDefault();e.stopPropagation();createAt(armedColor,demoPosition(e));
+    },true);
+    board.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer.types).includes('application/x-gm-card')){e.preventDefault();e.dataTransfer.dropEffect='copy';}});
+    board.addEventListener('drop',e=>{const kind=e.dataTransfer.getData('application/x-gm-card');if(Object.hasOwn(PALETTES,kind)){e.preventDefault();createAt(kind,demoPosition(e));}});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&armedColor){e.preventDefault();armDemo(null);}});
+  }
   board.addEventListener('pointerdown',e=>{
     if(e.button!==0||e.target.closest('.board-card'))return;
     const x=e.clientX,y=e.clientY,left=board.scrollLeft,top=board.scrollTop;
     let moving=false;
     function move(ev){if(Math.abs(ev.clientX-x)+Math.abs(ev.clientY-y)>4){moving=true;board.classList.add('panning');}if(moving){board.scrollLeft=left+x-ev.clientX;board.scrollTop=top+y-ev.clientY;}}
-    function up(){board.classList.remove('panning');window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);}
+    function up(){if(modern&&!moving){editing=null;highlight();}board.classList.remove('panning');window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);}
     window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
   });
   renderBoard();
