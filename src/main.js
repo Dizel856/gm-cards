@@ -4,7 +4,7 @@ import {cardControls,fillPalette} from './card-controls.js';
 import {mountToolbar,focusEnd} from './editor-toolbar.js';
 import {KEY,WIDTH,PADDING,WIDTHS,PALETTES,FONT_SIZE,clamp,isGMCard} from './model.js';
 import {renderRich,stateFor,localRead,localWrite,sourceFromItem} from './ui-shared.js';
-import {createNative,writeExisting,nativeWidth,requireGM,TOOL_ID,setNativeVisibility,changeNativeColor} from './native.js';
+import {createNative,writeExisting,nativeWidth,requireGM,setNativeVisibility,changeNativeColor} from './native.js';
 
 const $=id=>document.getElementById(id),body=$('body'),widthSelect=$('width'),visible=$('visible'),save=$('save'),remove=$('remove'),load=$('load'),newBtn=$('new');
 const demo=!OBR.isAvailable,modern=demo&&!new URLSearchParams(location.search).has('legacy'),prefKey='gm-cards:preferences:1',demoKey='gm-cards:demo:1';
@@ -146,9 +146,7 @@ function flushAuto(field='text'){
 async function nativeSave(state,md){
   {
     const id=await createNative(state,md,visible.checked);editing=id;
-    notice('Карточка на сцене. Перетащи её или дважды кликни для текста.');
-    // The GM Cards mode delegates drags to Owlbear's native move tool.
-    try{await OBR.tool.activateTool(TOOL_ID);}catch{}
+    notice('Карточка на сцене. Выбери её или открой меню «Текст карточки».');
   }
 }
 function demoSave(state,md){

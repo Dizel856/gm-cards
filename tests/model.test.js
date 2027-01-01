@@ -48,7 +48,7 @@ test('Manifest uses absolute HTTPS URLs for the deployed GitHub Pages subdirecto
   const m=JSON.parse(readFileSync('dist/manifest.json','utf8'));
   assert.equal(m.manifest_version,1);
   const base='https://dizel856.github.io/gm-cards/';
-  const resources=[[m.icon,'icon.svg'],[m.action.icon,'icon.svg'],[m.action.popover,'palette.html'],[m.background_url,'background.html']];
+  const resources=[[m.icon,'icon.svg'],[m.action.icon,'action-icon.svg'],[m.action.popover,'palette.html'],[m.background_url,'background.html']];
   for(const [url,path] of resources){
     assert.equal(url,base+path+'?v='+m.version);
     assert(existsSync('dist/'+path),path);

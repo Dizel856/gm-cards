@@ -316,3 +316,12 @@ html:has(body.actions-page),body.actions-page { background:transparent!important
 @media(max-width:275px) { .card-actions-bar { gap:4px;padding:4px; } .card-actions-bar .card-action-edit span { display:none; } .card-action-colors {gap:4px;} .card-actions-bar .card-action-color { width:20px;height:20px; } }
 .demo.modern .board-card.actions-below .card-actions-bar { bottom:auto; top:calc(100% + 8px); }
 .demo.modern .board-card.actions-below.is-editing .card-actions-bar { bottom:auto;top:calc(100% + 8px); }
+
+/* Compact 0.10 palette: readable at the embedded action's real width. */
+.palette-panel .header { gap:10px; padding-bottom:12px; margin-bottom:13px; }
+.palette-panel .logo { width:40px;height:40px;flex:none; }
+.palette-panel .palette-card { min-height:86px;padding:10px 12px;border-radius:11px; }
+.palette-panel .palette-card:focus-visible { outline:2px solid #e8d8ff;outline-offset:2px; }
+.palette-panel .palette-card:not(:disabled):hover { transform:translateY(-1px); }
+.palette-panel .palette-tip { color:#c4b9d2; margin-top:15px; }
+@media(prefers-reduced-motion:reduce) { .palette-panel .palette-card:not(:disabled):hover { transform:none; } }

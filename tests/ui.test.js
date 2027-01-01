@@ -17,12 +17,16 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
   w.confirm=()=>true;
   w.Image=class{set src(v){this.url=v;w.setTimeout(()=>this.onload?.(),0);}};
   const records=JSON.parse(JSON.stringify(seed)),localRecords=[],requests=[],reply=(id,data)=>w.dispatchEvent(new w.MessageEvent('message',{origin,data:{id,data}}));
-  let selection=[],activeTool='rodeo.owlbear.tools/move',activeMode='rodeo.owlbear.tools/move/default';const popovers=new Map();
+  let selection=[],activeTool='rodeo.owlbear.tools/move',activeMode='rodeo.owlbear.tools/move/default';const popovers=new Map(),tools=new Set(),modes=new Set();
   w.postMessage=(message)=>{
     requests.push(message);
     let data={};const m=message.data;
     switch(message.id){
-      case 'OBR_TOOL_CREATE':case 'OBR_TOOL_MODE_CREATE':case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_BROADCAST_SEND_MESSAGE':case 'OBR_ACTION_CLOSE':break;
+      case 'OBR_TOOL_CREATE':tools.add(m.id);break;
+      case 'OBR_TOOL_MODE_CREATE':modes.add(m.id);break;
+      case 'OBR_TOOL_MODE_REMOVE':modes.delete(m.id);break;
+      case 'OBR_TOOL_REMOVE':tools.delete(m.id);break;
+      case 'OBR_CONTEXT_MENU_CREATE':case 'OBR_BROADCAST_SEND_MESSAGE':case 'OBR_ACTION_CLOSE':break;
       case 'OBR_TOOL_GET_ACTIVE':data={id:activeTool};break;
       case 'OBR_TOOL_MODE_GET_ACTIVE':data={id:activeMode};break;
       case 'OBR_TOOL_ACTIVATE':activeTool=m.id;break;
@@ -60,7 +64,7 @@ function setup({storage={},isGM=true,native=false,page='index',seed=[],cardId=''
   if(native)reply('OBR_READY',{ref:'test-ref',userId:'gm-id'});
   const $=id=>doc.getElementById(id);
   const input=md=>{$('body').value=md;$('body').dispatchEvent(new w.Event('input',{bubbles:true}));};
-  return {dom,w,$,input,records,localRecords,requests,errors,doc,reply,popovers,get activeTool(){return activeTool;},get activeMode(){return activeMode;}};
+  return {dom,w,$,input,records,localRecords,requests,errors,doc,reply,popovers,tools,modes,get activeTool(){return activeTool;},get activeMode(){return activeMode;}};
 }
 test('Standalone: pasted markdown, four colors, create, edit, save on reload, delete',async()=>{
   const one=setup();
@@ -174,15 +178,16 @@ test('Resize handle widens without changing font; corner changes font and dimens
   }finally{h.dom.window.close();}
 });
 
-test('Owlbear toolbar mode registers and double-click opens an anchored quick editor',async()=>{
+test('Owlbear context menu opens anchored editor without registering an idle tool',async()=>{
   const h=setup({native:true});let seed;
   try{await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);h.$('save').click();await wait(()=>h.records.length===1);seed=h.records;}
   finally{h.dom.window.close();}
   const bg=setup({native:true,page:'background',seed});
   try{
     await wait(()=>bg.requests.some(r=>r.id==='OBR_SCENE_ITEMS_SUBSCRIBE'));
-    assert(bg.requests.some(r=>r.id==='OBR_TOOL_MODE_CREATE'));
-    bg.reply('OBR_TOOL_MODE_EVENT_TOOL_DOUBLE_CLICK',{id:'club.gm-cards/tool/edit',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/edit',metadata:{}},event:{pointerPosition:{x:400,y:300},target:bg.records[0]}});
+    assert.equal(bg.tools.size,0);assert.equal(bg.modes.size,0);
+    assert(bg.requests.some(r=>r.id==='OBR_CONTEXT_MENU_CREATE'&&r.data.id==='club.gm-cards/quick-menu'&&r.data.icons[0].label==='Текст карточки'));
+    bg.reply('OBR_CONTEXT_MENU_EVENT_CLICK',{id:'club.gm-cards/quick-menu',context:{items:[bg.records[0]],selectionBounds:{center:{x:400,y:300}}}});
     await wait(()=>bg.requests.some(r=>r.id==='OBR_POPOVER_OPEN'));
     const pop=bg.requests.find(r=>r.id==='OBR_POPOVER_OPEN').data;
     assert(pop.url.includes('quick.html'));assert(pop.url.includes(seed[0].id));assert.equal(pop.anchorPosition.left,Math.max(8,seed[0].position.x-seed[0].grid.offset.x));assert.equal(pop.hidePaper,true);assert.equal(pop.transformOrigin.horizontal,"LEFT");assert.equal(pop.disableClickAway,false);
@@ -332,7 +337,7 @@ test('Legacy v0.3 Markdown migrates visually and keeps literal text on reload',a
   const q=setup({storage});try{assert.equal(q.doc.querySelector('.card-content td').textContent,'Меч | особый **');assert.equal(q.doc.querySelector('.card-content table').rows[1].cells.length,2);}finally{q.dom.window.close();}
 });
 
-test('GM has opaque local paper, independent visible text and a click-through eye for hidden cards; player never receives hidden displays',async()=>{
+test('GM has opaque local paper, independent visible text and a status eye for hidden cards; player never receives hidden displays',async()=>{
   const h=setup({native:true});let seed;
   try{await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);h.input('**Секрет мастера**');h.$('save').click();await wait(()=>h.records.length===1);seed=JSON.parse(JSON.stringify(h.records));}finally{h.dom.window.close();}
   const bg=setup({native:true,page:'background',seed});
@@ -346,9 +351,8 @@ test('GM has opaque local paper, independent visible text and a click-through ey
     assert.equal(text.text.plainText,'Секрет мастера');assert.equal(text.text.richText[0].children[0].bold,true);assert.equal(text.text.style.fillOpacity,1);
     assert.equal(bg.records.length,1);assert.equal(bg.records[0].visible,false);assert.equal(player.localRecords.length,0);
     assert(!player.requests.some(r=>r.id==='OBR_TOOL_CREATE'));
-    const mode=bg.requests.find(r=>r.id==='OBR_TOOL_MODE_CREATE').data;
-    assert.deepEqual(JSON.parse(JSON.stringify(mode.mode?.preventDrag??mode.preventDrag)),{roles:['GM']});
-    bg.reply('OBR_TOOL_MODE_EVENT_TOOL_CLICK',{id:'club.gm-cards/tool/edit',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/edit',metadata:{}},event:{pointerPosition:eye.position,target:bg.records[0]}});
+    assert.equal(bg.tools.size,0);assert.equal(bg.modes.size,0);assert(eye.disableHit);
+    bg.reply('OBR_CONTEXT_MENU_EVENT_CLICK',{id:'club.gm-cards/visibility',context:{items:[bg.records[0]],selectionBounds:{center:eye.position}}});
     await wait(()=>bg.records[0].visible===true);
     player.records[0].visible=true;player.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:player.records});
     await wait(()=>player.localRecords.length===2);
@@ -573,22 +577,30 @@ test('Placement mode is transient, creates at world click, restores original Mov
   const b=setup({native:true,page:'background'});
   try{
     await wait(()=>b.requests.some(r=>r.id==='OBR_BROADCAST_SUBSCRIBE'&&r.data.channel==='club.gm-cards/ui'));
+    assert.equal(b.tools.size,0);assert.equal(b.modes.size,0);
     const channel='OBR_BROADCAST_MESSAGE_club.gm-cards/ui';
     b.reply(channel,{data:{kind:'place',nonce:'placement-1',color:'purple'}});
     await wait(()=>b.requests.some(r=>r.id==='OBR_TOOL_MODE_ACTIVATE'&&r.data.modeId==='club.gm-cards/tool/place'));
-    assert.equal(b.records.length,0);
+    assert.equal(b.records.length,0);assert.equal(b.tools.size,1);assert.deepEqual([...b.modes],['club.gm-cards/tool/place']);
     b.reply('OBR_TOOL_MODE_EVENT_TOOL_CLICK',{id:'club.gm-cards/tool/place',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/place',metadata:{}},event:{pointerPosition:{x:327,y:518}}});
     await wait(()=>b.records.length===1&&b.requests.some(r=>r.id==='OBR_POPOVER_OPEN'&&r.data.url.includes('quick.html')));
     const item=b.records[0];assert.equal(item.position.x,327);assert.equal(item.position.y,518);assert.equal(item.metadata['club.gm-cards/v1'].color,'purple');assert.equal(item.visible,false);
     assert.equal(b.activeTool,'rodeo.owlbear.tools/move');
     assert.equal(b.activeMode,'rodeo.owlbear.tools/move/default');
+    assert.equal(b.tools.size,0);assert.equal(b.modes.size,0);
     assert.equal(b.records.length,1);
     await wait(()=>b.requests.some(r=>r.id==='OBR_BROADCAST_SEND_MESSAGE'&&r.data.data?.kind==='placement-done'));
     await new Promise(r=>setTimeout(r,30));
     b.reply(channel,{data:{kind:'place',nonce:'placement-2',color:'red'}});
     await wait(()=>b.requests.filter(r=>r.id==='OBR_TOOL_MODE_ACTIVATE'&&r.data.modeId==='club.gm-cards/tool/place').length===2);
     b.reply('OBR_TOOL_MODE_EVENT_KEY_DOWN',{id:'club.gm-cards/tool/place',context:{activeTool:'club.gm-cards/tool',activeMode:'club.gm-cards/tool/place',metadata:{}},event:{key:'Escape',code:'Escape'}});
-    await wait(()=>b.activeTool==='rodeo.owlbear.tools/move');
+    await wait(()=>b.activeTool==='rodeo.owlbear.tools/move'&&b.tools.size===0&&b.modes.size===0);
+    assert.equal(b.records.length,1);
+    // Leaving the temporary mode manually must clean it up without creating a note.
+    b.reply(channel,{data:{kind:'place',nonce:'placement-3',color:'yellow'}});
+    await wait(()=>b.requests.filter(r=>r.id==='OBR_TOOL_MODE_ACTIVATE'&&r.data.modeId==='club.gm-cards/tool/place').length===3);
+    b.reply('OBR_TOOL_MODE_EVENT_DEACTIVATE',{id:'club.gm-cards/tool/place',context:{activeTool:'rodeo.owlbear.tools/move',metadata:{}}});
+    await wait(()=>b.tools.size===0&&b.modes.size===0);
     assert.equal(b.records.length,1);
   }finally{b.dom.window.close();}
 });

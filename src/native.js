@@ -5,11 +5,10 @@ import {cardWorldPoint,resizeFromCorner,screenRect} from './geometry.js';
 export const BASE=new URL('./',location.href);
 export const QUICK_ID='club.gm-cards/quick-edit';
 export const TOOL_ID='club.gm-cards/tool';
-export const MODE_ID='club.gm-cards/tool/edit';
 export const PLACE_MODE_ID='club.gm-cards/tool/place';
 export const ACTIONS_ID='club.gm-cards/card-actions';
 export const UI_CHANNEL='club.gm-cards/ui';
-export const VERSION='0.9.0';
+export const VERSION='0.10.0';
 export function nativeWidth(item){const w=item.metadata?.[KEY]?.manualWidth;return WIDTHS.includes(w)?w:null;}
 export async function requireGM(){
   if(await OBR.player.getRole()!=='GM'||!await OBR.scene.isReady())throw Error('Открой сцену в роли мастера.');

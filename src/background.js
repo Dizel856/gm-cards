@@ -1,14 +1,15 @@
 import OBR from '@owlbear-rodeo/sdk';
 import {KEY,WIDTHS,isGMCard,configFor,chooseHeight,SCENE_LAYOUT,PALETTES,FONT_SIZE} from './model.js';
-import {TOOL_ID,MODE_ID,PLACE_MODE_ID,UI_CHANNEL,ACTIONS_ID,QUICK_ID,openQuick,openCardActions,cardActionsPosition,createNative,nativeWidth,BASE,preflight,toggleNativeVisibility} from './native.js';
+import {TOOL_ID,PLACE_MODE_ID,UI_CHANNEL,ACTIONS_ID,QUICK_ID,VERSION,openQuick,openCardActions,cardActionsPosition,createNative,nativeWidth,BASE,preflight,toggleNativeVisibility} from './native.js';
 import {measureScene,stateFor,sourceFromItem} from './ui-shared.js';
 import {resizeFromCorner} from './geometry.js';
 import {richToPlain,markdownToRich} from './markdown.js';
 import {cardLayout} from './card-layout.js';
 import {decodeRich} from './rich-source.js';
-import {createDisplaySync,isEyeHit} from './scene-display.js';
+import {createDisplaySync} from './scene-display.js';
 import {installDraftRecovery} from './quick-draft.js';
-const icon=new URL('icon.svg',BASE).href;
+const editIcon=new URL('edit-icon.svg?v='+VERSION,BASE).href;
+const placeIcon=new URL('place-icon.svg?v='+VERSION,BASE).href;
 const previous=new Map(),timers=new Map();
 const signature=i=>JSON.stringify([i.text.type,i.text.type==='RICH'?i.text.richText:i.text.plainText,i.text.style.fontSize]);
 async function notifyError(error){try{await OBR.notification.show('GM Cards: '+(error.message||error),'ERROR');}catch{}}
@@ -65,7 +66,7 @@ function track(items){
   for(const id of previous.keys())if(!seen.has(id)){previous.delete(id);clearTimeout(timers.get(id));timers.delete(id);}
 }
 const display=createDisplaySync();
-let gm=false,gridDpi=160,sceneItems=[],registered=false,lastEye={id:null,at:0};
+let gm=false,gridDpi=160,sceneItems=[],registered=false;
 let placement=null,placing=false,selectedId=null,selectedGeometry=null,actionsTimer=null,actionEpoch=0,actionsKey=null,viewTimer=null,viewStamp=null,viewBusy=false;
 const tell=(data)=>OBR.broadcast.sendMessage(UI_CHANNEL,data,{destination:'LOCAL'}).catch(()=>{});
 const selectedItem=()=>sceneItems.find(i=>i.id===selectedId&&isGMCard(i));
@@ -124,42 +125,72 @@ function sync(items){
   sceneItems=items;display.sync(items,gm,gridDpi);
   if(gm){track(items);if(selectedId&&!selectedItem()){selectedId=null;void closeActions();}else scheduleActions();}
 }
-async function restoreTool(request){
-  if(!request)return;
-  try{
-    if(request.tool){await OBR.tool.activateTool(request.tool);
-      if(request.mode)await OBR.tool.activateMode(request.tool,request.mode).catch(()=>{});
-      else if(request.tool===TOOL_ID)await OBR.tool.activateMode(TOOL_ID,MODE_ID).catch(()=>{});
-    }else await OBR.tool.activateMode(TOOL_ID,MODE_ID).catch(()=>{});
-  }catch(e){console.warn('GM Cards restore tool:',e);}
+// Only the placement gesture needs a custom tool. Its lifetime is scoped
+// to one pending placement, including cancel and scene/role changes.
+let placementQueue=Promise.resolve();
+function enqueuePlacement(task){
+  const next=placementQueue.then(task);
+  placementQueue=next.catch(notifyError);
+  return next;
 }
-async function cancelPlacement(restore=true){
-  const request=placement;placement=null;
-  if(restore)await restoreTool(request);
-  if(request)await tell({kind:'placement-cancelled',nonce:request.nonce});
+async function releasePlacementTool(request,restore=true){
+  if(!request)return;
+  if(restore&&request.activated){
+    try{
+      if(await OBR.tool.getActiveTool()===TOOL_ID){
+        await OBR.tool.activateTool(request.tool||'rodeo.owlbear.tools/move');
+        if(request.mode)await OBR.tool.activateMode(request.tool,request.mode).catch(()=>{});
+      }
+    }catch(e){console.warn('GM Cards restore tool:',e);}
+  }
+  if(request.modeCreated)await OBR.tool.removeMode(PLACE_MODE_ID).catch(console.warn);
+  if(request.toolCreated)await OBR.tool.remove(TOOL_ID).catch(console.warn);
+}
+async function cancelPlacement(restore=true,expected=null){
+  const request=placement;
+  if(!request||(expected&&request!==expected))return;
+  placement=null;
+  await releasePlacementTool(request,restore);
+  await tell({kind:'placement-cancelled',nonce:request.nonce});
 }
 async function armPlacement(data){
   if(!gm||!Object.hasOwn(PALETTES,data.color)||!await OBR.scene.isReady())return;
-  if(placing){await tell({kind:'placement-error',nonce:data.nonce,message:'Предыдущая карточка ещё создаётся. Попробуй через мгновение.'});return;}
   if(placement?.nonce===data.nonce)return;
-  const prior=placement;
+  let request=placement;
   try{
-    const tool=prior?.tool??await OBR.tool.getActiveTool();
-    const mode=prior?.mode??await OBR.tool.getActiveToolMode();
-    placement={color:data.color,nonce:data.nonce,tool,mode};
-    await closeActions();
-    if(!prior){await OBR.tool.activateTool(TOOL_ID);await OBR.tool.activateMode(TOOL_ID,PLACE_MODE_ID);}
+    if(request){request.color=data.color;request.nonce=data.nonce;}
+    else{
+      const tool=await OBR.tool.getActiveTool();
+      const mode=await OBR.tool.getActiveToolMode();
+      request={color:data.color,nonce:data.nonce,tool:tool===TOOL_ID?'rodeo.owlbear.tools/move':tool,mode:tool===TOOL_ID?undefined:mode};
+      placement=request;
+      await closeActions();
+      await OBR.tool.create({id:TOOL_ID,icons:[{icon:placeIcon,label:'Разместить карточку',filter:{roles:['GM']}}],defaultMode:PLACE_MODE_ID});
+      request.toolCreated=true;
+      await OBR.tool.createMode({id:PLACE_MODE_ID,icons:[{icon:placeIcon,label:'Клик — разместить · Esc — отменить',filter:{activeTools:[TOOL_ID],roles:['GM']}}],
+        cursors:[{cursor:'crosshair'}],
+        onToolClick(_,event){void enqueuePlacement(()=>finishPlacement(event,request));return false;},
+        onToolDragEnd(_,event){void enqueuePlacement(()=>finishPlacement(event,request));},
+        onToolDragCancel(){void enqueuePlacement(()=>cancelPlacement(true,request));},
+        onKeyDown(_,event){if(event.key==='Escape')void enqueuePlacement(()=>cancelPlacement(true,request));},
+        onDeactivate(){void enqueuePlacement(()=>cancelPlacement(false,request));}
+      });
+      request.modeCreated=true;
+      request.activated=true;
+      await OBR.tool.activateTool(TOOL_ID);
+      await OBR.tool.activateMode(TOOL_ID,PLACE_MODE_ID);
+    }
     await tell({kind:'placement-ready',nonce:data.nonce});
     await OBR.action.close().catch(()=>{});
-    await OBR.notification.show('GM Cards: '+PALETTES[data.color].label+' — кликни на столе. Esc — отмена.','INFO').catch(()=>{});
+    await OBR.notification.show(PALETTES[data.color].label+' — кликни на столе. Esc — отмена.','INFO').catch(()=>{});
   }catch(e){await cancelPlacement();await tell({kind:'placement-error',nonce:data.nonce,message:e.message||String(e)});notifyError(e);}
 }
-async function finishPlacement(event){
+async function finishPlacement(event,expected){
   const request=placement,point=event.pointerPosition;
-  if(!request||placing||!gm||event.transformer||!point||!Number.isFinite(point.x)||!Number.isFinite(point.y))return false;
+  if(!request||request!==expected||placing||!gm||event.transformer||!point||!Number.isFinite(point.x)||!Number.isFinite(point.y))return false;
   placement=null;placing=true;
   try{
-    await restoreTool(request);
+    await releasePlacementTool(request);
     const state=stateFor('',request.color,FONT_SIZE,null);
     const id=await createNative(state,'',false,point);
     const [item]=await OBR.scene.items.getItems([id]);
@@ -169,48 +200,14 @@ async function finishPlacement(event){
   finally{placing=false;}
   return false;
 }
-function eyeTarget(e){
-  if(isGMCard(e.target))return isEyeHit(e.target,e.pointerPosition,gridDpi)?e.target:null;
-  if(e.target)return null;
-  return sceneItems.filter(i=>isEyeHit(i,e.pointerPosition,gridDpi)).sort((a,b)=>b.zIndex-a.zIndex)[0]??null;
-}
 async function registerGM(){
   if(registered)return;registered=true;
   try{
-    await OBR.tool.create({id:TOOL_ID,icons:[{icon,label:'GM Cards · движение и двойной клик',filter:{roles:['GM']}}],defaultMode:MODE_ID});
-    await OBR.tool.createMode({id:MODE_ID,icons:[{icon,label:'Переместить, открыть редактор или нажать глазик',filter:{activeTools:[TOOL_ID],roles:['GM']}}],
-      // Returning true for this filter delegates drag to Owlbear's native
-      // Move tool instead of consuming the drag with a custom mode.
-      preventDrag:{roles:['GM']},
-      async onToolClick(_,e){
-        if(!gm||e.transformer)return true;
-        const item=eyeTarget(e);if(!item)return true;
-        if(lastEye.id===item.id&&Date.now()-lastEye.at<300)return false;
-        lastEye={id:item.id,at:Date.now()};
-        try{await toggleNativeVisibility(item.id);await OBR.player.select([item.id],true);}catch(error){notifyError(error);}
-        return false;
-      },
-      async onToolDoubleClick(_,e){
-        if(!gm||!isGMCard(e.target))return true;
-        if(eyeTarget(e))return false;
-        try{await openQuick(e.target,e.pointerPosition);}catch(error){notifyError(error);}
-        return false;
-      }});
-    await OBR.tool.createMode({id:PLACE_MODE_ID,icons:[{icon,label:'Поставить новую карточку',filter:{activeTools:[TOOL_ID],roles:['GM']}}],
-      cursors:[{cursor:'crosshair'}],
-      onToolClick(_,event){return finishPlacement(event);},
-      onToolDragEnd(_,event){void finishPlacement(event);},
-      onToolDragCancel(){void cancelPlacement();},
-      onKeyDown(_,event){if(event.key==='Escape')void cancelPlacement();},
-      onDeactivate(){if(placement&&!placing)void cancelPlacement(false);}
-    });
-  }catch(e){notifyError(e);}
-  try{
-    await OBR.contextMenu.create({id:'club.gm-cards/quick-menu',icons:[{icon,label:'GM Cards · редактировать',filter:{min:1,max:1,roles:['GM'],every:[{key:['metadata',KEY,'v'],value:1}]}}],
+    await OBR.contextMenu.create({id:'club.gm-cards/quick-menu',icons:[{icon:editIcon,label:'Текст карточки',filter:{min:1,max:1,roles:['GM'],every:[{key:['metadata',KEY,'v'],value:1}]}}],
       onClick(context){const item=context.items[0];if(gm&&isGMCard(item))openQuick(item,context.selectionBounds.center).catch(notifyError);}});
   }catch(e){notifyError(e);}
   try{
-    await OBR.contextMenu.create({id:'club.gm-cards/visibility',icons:[false,true].map(visible=>({icon:new URL(visible?'eye.svg':'eye-off.svg',BASE).href,label:visible?'Скрыть карточку от игроков':'Показать карточку игрокам',filter:{min:1,max:1,roles:['GM'],every:[{key:['metadata',KEY,'v'],value:1},{key:'visible',value:visible}]}})),
+    await OBR.contextMenu.create({id:'club.gm-cards/visibility',icons:[false,true].map(visible=>({icon:new URL((visible?'eye.svg':'eye-off.svg')+'?v='+VERSION,BASE).href,label:visible?'Скрыть от игроков':'Показать игрокам',filter:{min:1,max:1,roles:['GM'],every:[{key:['metadata',KEY,'v'],value:1},{key:'visible',value:visible}]}})),
       onClick(context){const item=context.items[0];if(gm&&isGMCard(item))toggleNativeVisibility(item.id).catch(notifyError);}});
   }catch(e){notifyError(e);}
 }
@@ -218,7 +215,7 @@ OBR.onReady(async()=>{
   gm=await OBR.player.getRole()==='GM';
   const drafts=installDraftRecovery();
   async function init(){
-    await cancelPlacement(false);selectedId=null;selectedGeometry=null;await closeActions();display.reset();previous.clear();for(const timer of timers.values())clearTimeout(timer);timers.clear();drafts.reset();
+    await enqueuePlacement(()=>cancelPlacement());selectedId=null;selectedGeometry=null;await closeActions();display.reset();previous.clear();for(const timer of timers.values())clearTimeout(timer);timers.clear();drafts.reset();
     if(!await OBR.scene.isReady()){sceneItems=[];return;}
     gridDpi=await OBR.scene.grid.getDpi();
     const items=await OBR.scene.items.getItems();
@@ -227,13 +224,13 @@ OBR.onReady(async()=>{
   try{
     if(gm)await registerGM();
     OBR.scene.items.onChange(sync);
-    OBR.broadcast.onMessage(UI_CHANNEL,({data})=>{if(data?.kind==='place')void armPlacement(data);else if(data?.kind==='show-actions'&&data.id===selectedId){actionsKey=null;scheduleActions(true);}});
+    OBR.broadcast.onMessage(UI_CHANNEL,({data})=>{if(data?.kind==='place')void enqueuePlacement(()=>armPlacement(data));else if(data?.kind==='show-actions'&&data.id===selectedId){actionsKey=null;scheduleActions(true);}});
     OBR.scene.onReadyChange(()=>init().catch(console.warn));
     OBR.scene.grid.onChange(grid=>{if(grid.dpi&&grid.dpi!==gridDpi){gridDpi=grid.dpi;display.sync(sceneItems,gm,gridDpi);scheduleActions(true);}});
     OBR.player.onChange(player=>{
       const next=player.role==='GM';if(gm===next){if(gm)selectCards(player.selection);return;}gm=next;
       if(gm){registerGM().catch(console.warn);drafts.recover(sceneItems);selectCards(player.selection);}
-      else {drafts.reset();selectedId=null;void cancelPlacement(false);void closeActions();}
+      else {drafts.reset();selectedId=null;void enqueuePlacement(()=>cancelPlacement());void closeActions();}
       display.sync(sceneItems,gm,gridDpi);
     });
     await init();
