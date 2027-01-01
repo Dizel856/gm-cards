@@ -194,7 +194,7 @@ export function mountToolbar(root,{onChange}={}){
   function remember(){
     for(const b of bar.querySelectorAll('button'))b.disabled=disabled;
     const r=selection(root);if(r)saved=r.cloneRange();const cell=currentCell(root,r);
-    tablebar.hidden=!cell;
+    if(tablebar.hidden===!!cell)tablebar.hidden=!cell;
     const el=r?.startContainer.nodeType===1?r.startContainer:r?.startContainer.parentElement;
     let marks=[];
     if(r&&!r.collapsed){
@@ -206,7 +206,7 @@ export function mountToolbar(root,{onChange}={}){
     toggles.get('table')?.setAttribute('aria-pressed',String(!!cell));
   }
   function active(){let r=selection(root);if(!r&&saved&&root.contains(saved.startContainer)&&root.contains(saved.endContainer)){select(saved);r=selection(root);}if(!r){focusEnd(root);r=selection(root);}return r;}
-  const update=()=>{root.dataset.empty=String(!root.textContent&&!root.querySelector('table'));const value=root.value;if(!applying&&history[index]!==value){history=history.slice(Math.max(0,index-59),index+1);history.push(value);index=history.length-1;}remember();onChange?.();};
+  const update=()=>{root.dataset.empty=String(!root.textContent&&!root.querySelector('table'));const value=root.value;if(!applying&&history[index]!==value){history=history.slice(Math.max(0,index-59),index+1);history.push(value);let size=history.reduce((sum,v)=>sum+v.length,0);while(history.length>2&&size>1000000)size-=history.shift().length;index=history.length-1;}remember();onChange?.(value);};
   function emit(){root.dispatchEvent(new Event('input',{bubbles:true}));}
   root.addEventListener('input',update);
   function run(fn){if(disabled)return;root.focus();const r=active();fn(r);remember();emit();}

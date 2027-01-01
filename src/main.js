@@ -13,6 +13,7 @@ let fontSize=FONT_SIZE,manualWidth=null,inlineEditing=null,autoTimer=null,autoPe
 let demoCards=localRead(demoKey,[]);if(!Array.isArray(demoCards))demoCards=[];
 demoCards=demoCards.filter(c=>c&&typeof c.id==='string'&&Object.hasOwn(PALETTES,c.color)&&typeof c.md==='string'&&Number.isFinite(c.x)&&Number.isFinite(c.y))
   .map(c=>({...c,fontSize:Number.isFinite(c.fontSize)?clamp(c.fontSize,14,40):FONT_SIZE,scale:Number.isFinite(c.scale)?clamp(c.scale,.35,2):.6,manualWidth:Number.isFinite(c.manualWidth)?clamp(c.manualWidth,320,1800):null,minHeight:Number.isFinite(c.minHeight)?clamp(c.minHeight,0,8000):null}));
+function setStatus(message,state){const el=$('statusLine');el.textContent=message;el.dataset.state=state;}
 function notice(msg='',err=false){$('notice').textContent=msg;$('notice').hidden=!msg;$('notice').classList.toggle('error',err);}
 function savePrefs(){localWrite(prefKey,{color});}
 function persistDemo(){if(!localWrite(demoKey,demoCards))notice('Не удалось сохранить тестовый стол в браузере.',true);}
@@ -24,11 +25,13 @@ function setWidthField(value){
   }
   widthSelect.value=manualWidth?String(manualWidth):'';
 }
+const rendered=new WeakMap();
 function decorate(target,state,ratio=1,placeholder=false){
   const p=PALETTES[state.color];
   Object.assign(target.style,{color:p.ink,backgroundColor:p.paper,width:state.width*ratio+'px',padding:PADDING*ratio+'px',fontSize:state.fontSize*ratio+'px',minHeight:'0',height:'auto'});
   target.style.setProperty('--note-accent',p.accent);target.style.setProperty('--note-symbol',JSON.stringify(p.symbol));
-  renderRich(state.rich,target);
+  if(rendered.get(target)===state.rich&&!target.querySelector('.inline-editor'))return;
+  rendered.set(target,state.rich);renderRich(state.rich,target);
   if(placeholder&&!state.plain.trim()){
     const ph=document.createElement('p');ph.className='card-placeholder';ph.textContent=target.id==='previewCard'?'Текст карточки появится здесь.':'Двойной клик — добавить текст';target.replaceChildren(ph);
   }
@@ -41,9 +44,10 @@ function resizePreview(){
   const w=$('preview').clientWidth-18;
   if(w>0&&previewState)$('previewCard').style.zoom=String(Math.min(1,w/previewState.width));
 }
+const canFit=state=>!!(demo?state?.height:state?.nativeHeight);
 function updateButtons(){
   const allowed=ready&&gm&&sceneReady&&!busy;
-  save.disabled=!allowed||!previewState?.height;remove.disabled=!allowed||!editing;load.disabled=!allowed;newBtn.disabled=busy;
+  save.disabled=!allowed||!canFit(previewState);remove.disabled=!allowed||!editing;load.disabled=!allowed;newBtn.disabled=busy;
   save.hidden=!!editing;save.textContent=busy?'Создание…':'Добавить карточку';
   remove.hidden=!editing;newBtn.hidden=!editing;
   $('formTitle').textContent=editing?'Настройки карточки':'Новая карточка';
@@ -54,8 +58,8 @@ function updatePreview(){
   document.querySelectorAll('.swatch').forEach(b=>{b.setAttribute('aria-checked',String(b.dataset.color===color));b.tabIndex=b.dataset.color===color?0:-1;});
   previewState=stateFor(body.value,color,fontSize,manualWidth);
   decorate($('previewCard'),previewState,1,true);
-  $('heightLabel').textContent=previewState.height?'Размер по тексту':'Слишком длинный текст';
-  $('heightLabel').style.color=previewState.height?'':'#ffb3b4';
+  $('heightLabel').textContent=canFit(previewState)?'Размер по тексту':'Слишком длинный текст';
+  $('heightLabel').style.color=canFit(previewState)?'':'#ffb3b4';
   resizePreview();updateButtons();
 }
 function createColorButtons(){
@@ -76,13 +80,20 @@ function createColorButtons(){
 }
 function highlight(){document.querySelectorAll('.board-card').forEach(el=>el.classList.toggle('selected',el.dataset.id===editing));}
 function resetForm(clear=true){
-  flushAuto();editing=null;visible.checked=false;fontSize=FONT_SIZE;setWidthField(null);if(clear)body.value='';
+  flushAuto();selectedStamp=null;editing=null;visible.checked=false;fontSize=FONT_SIZE;setWidthField(null);if(clear)body.value='';
   updatePreview();if(demo)highlight();
 }
 function loadForm(data){
-  if(editing!==data.id)flushAuto();editing=data.id;color=data.color;fontSize=data.fontSize||FONT_SIZE;body.value=data.md;visible.checked=data.visible;setWidthField(data.manualWidth);
+  const newCard=editing!==data.id;
+  if(newCard)flushAuto();
+  const sameText=!newCard&&body.value===data.md;
+  if(!newCard&&sameText&&color===data.color&&fontSize===(data.fontSize||FONT_SIZE)&&visible.checked===data.visible&&manualWidth===(data.manualWidth||null))return;
+  editing=data.id;color=data.color;fontSize=data.fontSize||FONT_SIZE;if(!sameText)body.value=data.md;visible.checked=data.visible;setWidthField(data.manualWidth);
   updatePreview();if(demo)highlight();notice('');
 }
+let selectedStamp=null;
+const itemStamp=i=>JSON.stringify([i.id,i.metadata[KEY].color,i.metadata[KEY].manualWidth,i.metadata[KEY].source,i.metadata[KEY].revision,i.visible,i.text.type,i.text.style.fontSize,i.text.richText,i.text.plainText]);
+function loadItem(item){const stamp=itemStamp(item);if(item.id===editing&&stamp===selectedStamp)return;selectedStamp=stamp;loadForm({id:item.id,color:item.metadata[KEY].color,fontSize:item.text.style.fontSize||FONT_SIZE,md:sourceFromItem(item),visible:item.visible,manualWidth:nativeWidth(item)});}
 async function loadSelected(silent=false,knownSelection=null){
   if(!ready||!gm||!sceneReady)return;
   if(demo){if(!silent)notice('Кликни на карточку тестового стола для настроек.');return;}
@@ -94,7 +105,7 @@ async function loadSelected(silent=false,knownSelection=null){
     const [item]=await OBR.scene.items.getItems(ids);if(epoch!==selectionEpoch)return;
     if(!isGMCard(item)){if(silent&&editing)resetForm();if(!silent)notice('Выбранный объект не является карточкой GM Cards.',true);return;}
     if(silent&&item.id===editing&&(autoDirty||autoInFlight||document.activeElement===body))return;
-    loadForm({id:item.id,color:item.metadata[KEY].color,fontSize:item.text.style.fontSize||FONT_SIZE,md:sourceFromItem(item),visible:item.visible,manualWidth:nativeWidth(item)});
+    if(!silent)selectedStamp=null;loadItem(item);
   }catch(e){if(!silent)notice('Не удалось прочитать карточку: '+(e.message||e),true);}
 }
 function applySettings(field){
@@ -107,7 +118,7 @@ function applySettings(field){
     if(card){if(inlineEditing!==c.id)paintCard(card,c,card.querySelector('.card-content'));paintEye(card.querySelector('.card-visibility'),c.visible);}
     persistDemo();notice('');return;
   }
-  autoDirty=autoDirty||field==='text';clearTimeout(autoTimer);
+  selectedStamp=null;autoDirty=autoDirty||field==='text';clearTimeout(autoTimer);
   if(field==='text')autoTimer=setTimeout(()=>flushAuto(),250);
   else flushAuto(field);
 }
@@ -151,7 +162,7 @@ function demoSave(state,md){
 async function handleSave(){
   if(save.disabled||busy||editing)return;
   const md=body.value,state=stateFor(md,color,fontSize,manualWidth);
-  if(!state.height){notice('Слишком длинный текст. Раздели его на несколько карточек.',true);return;}
+  if(!canFit(state)){notice('Слишком длинный текст. Раздели его на несколько карточек.',true);return;}
   busy=true;notice('');updateButtons();
   try{if(demo)demoSave(state,md);else await nativeSave(state,md);savePrefs();}
   catch(e){notice('Не удалось сохранить: '+(e.message||String(e)),true);}
@@ -159,13 +170,21 @@ async function handleSave(){
 }
 async function handleDelete(){
   if(!editing||busy||!window.confirm('Удалить эту карточку?'))return;
-  busy=true;updateButtons();
+  const id=editing;busy=true;updateButtons();
   try{
-    if(demo){demoCards=demoCards.filter(c=>c.id!==editing);persistDemo();renderBoard();}
-    else{await flushAuto();await requireGM();const [current]=await OBR.scene.items.getItems([editing]);if(!isGMCard(current))throw Error('Карточка не найдена в сцене.');await OBR.scene.items.deleteItems([editing]);try{localStorage.removeItem('gm-cards:source:1:'+editing);}catch{}}
+    if(demo){demoCards=demoCards.filter(c=>c.id!==id);persistDemo();renderBoard();}
+    else{await flushAuto();await requireGM();const [current]=await OBR.scene.items.getItems([id]);if(!isGMCard(current))throw Error('Карточка не найдена в сцене.');await OBR.scene.items.deleteItems([id]);try{localStorage.removeItem('gm-cards:source:1:'+id);}catch{}}
     resetForm();notice('Карточка удалена.');
   }catch(e){notice('Не удалось удалить: '+(e.message||e),true);}
   finally{busy=false;updateButtons();}
+}
+function frameBatch(fn){
+  let handle=null,latest=null;
+  const raf=window.requestAnimationFrame?.bind(window)??(cb=>setTimeout(cb,16));
+  const cancel=window.cancelAnimationFrame?.bind(window)??clearTimeout;
+  function apply(){handle=null;if(latest){const event=latest;latest=null;fn(event);}}
+  const move=event=>{latest=event;if(handle===null)handle=raf(apply);};
+  move.flush=()=>{if(handle!==null)cancel(handle);apply();};return move;
 }
 function makeHandles(card,c,content){
   for(const dir of ['n','ne','e','se','s','sw','w','nw']){
@@ -197,8 +216,8 @@ function makeHandles(card,c,content){
     h.addEventListener('pointerdown',e=>{
       if(e.button!==0||inlineEditing)return;e.preventDefault();e.stopPropagation();loadForm(c);
       const start=begin(),px=e.clientX,py=e.clientY;try{h.setPointerCapture(e.pointerId);}catch{}
-      const move=ev=>resize(start,ev.clientX-px,ev.clientY-py);
-      function up(){window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);persistDemo();loadForm(c);}
+      const move=frameBatch(ev=>resize(start,ev.clientX-px,ev.clientY-py));
+      function up(){move.flush();window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);persistDemo();loadForm(c);}
       window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
     });
     h.addEventListener('keydown',e=>{
@@ -214,7 +233,7 @@ function openInline(c,card){
   const input=document.createElement('div');input.className='inline-editor';input.setAttribute('aria-label','Текст карточки');input.dataset.placeholder='Вставь текст или напиши заметку…';
   const bar=mountToolbar(input,{onChange:changed});input.value=c.md;
   const actions=document.createElement('div');actions.className='inline-hint';actions.textContent='Ctrl+Enter или Esc · Готово';
-  content.replaceChildren(bar,input,actions);
+  rendered.delete(content);content.replaceChildren(bar,input,actions);
   let finished=false;
   function resize(){
     const st=stateFor(input.value,c.color,c.fontSize,c.manualWidth);
@@ -258,9 +277,9 @@ function renderBoard(){
       // A simple click must not replace the DOM, otherwise the second click never fires.
       loadForm(c);
       const sx=e.clientX,sy=e.clientY,ox=c.x,oy=c.y;let moved=false;
-      function move(ev){const dx=ev.clientX-sx,dy=ev.clientY-sy;if(Math.abs(dx)+Math.abs(dy)>4&&!moved){moved=true;try{card.setPointerCapture(e.pointerId);}catch{}}
-        if(moved){c.x=Math.max(0,ox+dx);c.y=Math.max(0,oy+dy);card.style.left=c.x+'px';card.style.top=c.y+'px';}}
-      function up(){window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);if(moved)persistDemo();}
+      const move=frameBatch(ev=>{const dx=ev.clientX-sx,dy=ev.clientY-sy;if(Math.abs(dx)+Math.abs(dy)>4&&!moved){moved=true;try{card.setPointerCapture(e.pointerId);}catch{}}
+        if(moved){c.x=Math.max(0,ox+dx);c.y=Math.max(0,oy+dy);card.style.transform='translate3d('+(c.x-ox)+'px,'+(c.y-oy)+'px,0)';card.classList.add('dragging');}});
+      function up(){move.flush();card.classList.remove('dragging');card.style.transform='';card.style.left=c.x+'px';card.style.top=c.y+'px';window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',up);if(moved)persistDemo();}
       window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
     });
     card.addEventListener('click',e=>{if(!inlineEditing&&!e.target.closest('.resize-handle'))loadForm(c);});
@@ -278,7 +297,7 @@ $('previewCard').classList.add('note-content');
 $('advanced').addEventListener('toggle',resizePreview);
 createColorButtons();updatePreview();
 if(demo){
-  document.body.classList.add('demo');$('statusLine').textContent='Демонстрация вне Owlbear';$('demoBoard').hidden=false;load.hidden=true;
+  document.body.classList.add('demo');setStatus('Демонстрация вне Owlbear','demo');$('demoBoard').hidden=false;load.hidden=true;
   $('hint').textContent='Двойной клик — текст прямо на столе. Боковая панель нужна только для создания и настроек.';
   $('example').addEventListener('click',()=>{resetForm();$('advanced').open=true;body.value='## Гаррет Вейл\n\n**Раны:** 4 · **Шок:** 3\n\n- Защита: 2\n- Стойкость: 4\n- Оружие: нож\n\n---\n\n*При серьёзном ранении пытается сбежать.*';updatePreview();});
   const board=$('board');
@@ -294,10 +313,10 @@ if(demo){
 }else{
   const timeout=setTimeout(()=>{if(!ready)notice('Owlbear не ответил. Проверь подключение расширения и открой сцену.',true);},8000);
   OBR.onReady(async()=>{clearTimeout(timeout);try{
-    ready=true;gm=(await OBR.player.getRole())==='GM';sceneReady=await OBR.scene.isReady();$('statusLine').textContent=gm?(sceneReady?'Подключено · Мастер':'Открой сцену'):'Роль игрока';
+    ready=true;gm=(await OBR.player.getRole())==='GM';sceneReady=await OBR.scene.isReady();setStatus(gm?(sceneReady?'Подключено · Мастер':'Открой сцену'):'Роль игрока',gm&&sceneReady?'ready':'waiting');
     $('editor').hidden=!gm;$('restricted').hidden=gm;if(gm&&sceneReady)await loadSelected(true);
-    OBR.scene.onReadyChange(value=>{sceneReady=value;resetForm(false);$('statusLine').textContent=gm?(value?'Подключено · Мастер':'Открой сцену'):'Роль игрока';updateButtons();});
-    OBR.player.onChange(player=>{gm=player.role==='GM';$('editor').hidden=!gm;$('restricted').hidden=gm;$('statusLine').textContent=gm?(sceneReady?'Подключено · Мастер':'Открой сцену'):'Роль игрока';updateButtons();if(gm&&sceneReady&&Array.isArray(player.selection)&&!(player.selection.length===1&&player.selection[0]===editing))loadSelected(true,player.selection);});
-    OBR.scene.items.onChange(items=>{if(editing&&!autoDirty&&!autoInFlight&&document.activeElement!==body){const item=items.find(i=>i.id===editing);if(isGMCard(item))loadForm({id:item.id,color:item.metadata[KEY].color,fontSize:item.text.style.fontSize||FONT_SIZE,md:sourceFromItem(item),visible:item.visible,manualWidth:nativeWidth(item)});}});updateButtons();
+    OBR.scene.onReadyChange(value=>{sceneReady=value;resetForm(false);setStatus(gm?(value?'Подключено · Мастер':'Открой сцену'):'Роль игрока',gm&&value?'ready':'waiting');updateButtons();});
+    OBR.player.onChange(player=>{gm=player.role==='GM';$('editor').hidden=!gm;$('restricted').hidden=gm;setStatus(gm?(sceneReady?'Подключено · Мастер':'Открой сцену'):'Роль игрока',gm&&sceneReady?'ready':'waiting');updateButtons();if(gm&&sceneReady&&Array.isArray(player.selection)&&!(player.selection.length===1&&player.selection[0]===editing))loadSelected(true,player.selection);});
+    OBR.scene.items.onChange(items=>{if(editing&&!autoDirty&&!autoInFlight&&document.activeElement!==body){const item=items.find(i=>i.id===editing);if(isGMCard(item))loadItem(item);}});updateButtons();
   }catch(e){notice('Ошибка подключения: '+(e.message||e),true);ready=false;updateButtons();}});
 }

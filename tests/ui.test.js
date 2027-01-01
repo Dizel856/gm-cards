@@ -436,3 +436,84 @@ test('Long unbroken text and wide tables retain exact host-space bounds after sa
     }
   }finally{bg.dom.window.close();}
 });
+
+test('Scene sync ignores unrelated movement and duplicate snapshots; only changed note helpers update',async()=>{
+  const h=setup({native:true});let seed;
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.input('Первая карточка');h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    h.$('new').click();h.input('Вторая карточка');h.$('save').click();await wait(()=>h.records.length===2&&!h.$('save').disabled);
+    seed=JSON.parse(JSON.stringify(h.records));
+  }finally{h.dom.window.close();}
+  const bg=setup({native:true,page:'background',seed});
+  try{
+    await wait(()=>bg.localRecords.length===6);
+    await new Promise(r=>setTimeout(r,35));
+    const localRequests=()=>bg.requests.filter(r=>r.id.startsWith('OBR_SCENE_LOCAL_')&&!r.id.endsWith('SUBSCRIBE'));
+    const before=localRequests().length;
+    bg.records.push({id:'other-token',type:'IMAGE',position:{x:0,y:0},metadata:{}});
+    for(let i=0;i<30;i++){
+      bg.records[2].position.x=i*5;
+      bg.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:bg.records});
+    }
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(localRequests().length,before,'other token updates should not even read local scene');
+    const ids=bg.localRecords.map(r=>r.id).sort();
+    const card=bg.records[0],paper=bg.localRecords.find(r=>r.attachedTo===card.id&&r.type==='IMAGE'&&r.metadata['club.gm-cards/display'].kind==='paper');
+    card.position={x:card.position.x+100,y:card.position.y+30};
+    bg.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:bg.records});
+    await wait(()=>paper.position.x===card.position.x);
+    assert.deepEqual(bg.localRecords.map(r=>r.id).sort(),ids,'movement keeps helper identities');
+    const updates=localRequests().filter(r=>r.id==='OBR_SCENE_LOCAL_UPDATE_ITEMS').at(-1).data.updates;
+    assert(updates.every(u=>bg.localRecords.find(r=>r.id===u.id).attachedTo===card.id));
+    await new Promise(r=>setTimeout(r,35));
+    const after=localRequests().length;
+    bg.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:bg.records});
+    await new Promise(r=>setTimeout(r,35));
+    assert.equal(localRequests().length,after);
+  }finally{bg.dom.window.close();}
+});
+
+test('Selected note preserves editor DOM when the scene updates without changing its text',async()=>{
+  const h=setup({native:true});
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.input('Сохранить позицию курсора');h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);
+    h.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:h.records});
+    await new Promise(r=>setTimeout(r,40));
+    const paragraph=h.$('body').querySelector('p');
+    h.records[0].position.x+=100;
+    for(let i=0;i<20;i++)h.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:h.records});
+    await new Promise(r=>setTimeout(r,40));
+    assert.equal(h.$('body').querySelector('p'),paragraph);
+    h.records[0].visible=true;
+    h.reply('OBR_SCENE_ITEMS_EVENT_CHANGE',{items:h.records});
+    await wait(()=>h.$('visible').checked);
+    assert.equal(h.$('body').querySelector('p'),paragraph,'changing access must not reset content');
+  }finally{h.dom.window.close();}
+});
+
+test('Quick editor retains the final rapid edit and serializes popup resizing',async()=>{
+  const h=setup({native:true});let seed;
+  try{
+    await wait(()=>h.$('statusLine').textContent.includes('Подключено')&&!h.$('save').disabled);
+    h.$('save').click();await wait(()=>h.records.length===1&&!h.$('save').disabled);seed=h.records;
+  }finally{h.dom.window.close();}
+  const q=setup({native:true,page:'quick',seed,cardId:seed[0].id});
+  try{
+    await wait(()=>!q.$('quickText').disabled);
+    for(let i=1;i<=18;i++){
+      q.$('quickText').value='Текст '.repeat(i*3);
+      q.$('quickText').dispatchEvent(new q.w.Event('input',{bubbles:true}));
+    }
+    q.$('quickText').value='## Финал\n\n| Товар | Цена |\n| --- | --- |\n| Меч | 15 |';
+    q.$('quickText').dispatchEvent(new q.w.Event('input',{bubbles:true}));
+    await wait(()=>q.records[0].text.plainText.includes('Финал'));
+    assert(q.records[0].text.plainText.includes('Меч'));
+    assert(q.requests.filter(r=>r.id==='OBR_SCENE_ITEMS_UPDATE_ITEMS').length<=2);
+    assert(q.requests.filter(r=>r.id==='OBR_POPOVER_SET_WIDTH').length<=2);
+    assert(q.requests.filter(r=>r.id==='OBR_POPOVER_SET_HEIGHT').length<=2);
+    q.$('quickText').dispatchEvent(new q.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    await wait(()=>q.requests.some(r=>r.id==='OBR_POPOVER_CLOSE'));
+  }finally{q.dom.window.close();}
+});

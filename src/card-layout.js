@@ -3,6 +3,7 @@
 import {sizeFactor} from './rich-source.js';
 export const CARD_PADDING=22;
 export const CARD_TOP=26;
+const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
 export function cardLayout(rich,width,font,measure){
   const runs=[],cells=[],left=CARD_PADDING,right=CARD_PADDING;
   const available=Math.max(1,width-left-right);
@@ -22,21 +23,22 @@ export function cardLayout(rich,width,font,measure){
       const last=line.at(-1);
       return same(last,s)?measure(last.text+text,s.size,s.bold,s.italic)-last.width:measure(text,s.size,s.bold,s.italic);
     }
-    function add(text,s){
-      const m=advance(text,s),last=line.at(-1);
+    function add(text,s,m=advance(text,s)){
+      const last=line.at(-1);
       if(same(last,s)){last.text+=text;last.width+=m;}
       else line.push({text,...s,x:lineW,width:m});
       lineW+=m;lineH=Math.max(lineH,s.size*1.38);
     }
     w=Math.max(1,w);
-    const graphemes=text=>typeof Intl.Segmenter==='function'?Array.from(new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(text),x=>x.segment):Array.from(text);
+    const graphemes=text=>segmenter?Array.from(segmenter.segment(text),x=>x.segment):Array.from(text);
     for(const n of leaves(nodes)){
       const style={size:base*sizeFactor(n.size),bold:!!(bold||n.bold),italic:!!n.italic,underline:!!n.underline};
       for(const token of String(n.text).match(/\r?\n|[^\S\r\n]+|[^\s]+/gu)??[]){
         if(token.includes('\n')){commit();continue;}
-        if(lineW&&lineW+advance(token,style)>w)commit();
+        let measured=advance(token,style);
+        if(lineW&&lineW+measured>w){commit();measured=advance(token,style);}
         if(!lineW&&/^\s+$/.test(token))continue;
-        if(lineW+advance(token,style)<=w){add(token,style);continue;}
+        if(lineW+measured<=w){add(token,style,measured);continue;}
         for(const ch of graphemes(token)){
           if(lineW&&lineW+advance(ch,style)>w)commit();
           const natural=measure(ch,style.size,style.bold,style.italic);

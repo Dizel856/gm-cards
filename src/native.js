@@ -10,12 +10,17 @@ export function nativeWidth(item){const w=item.metadata?.[KEY]?.manualWidth;retu
 export async function requireGM(){
   if(await OBR.player.getRole()!=='GM'||!await OBR.scene.isReady())throw Error('Открой сцену в роли мастера.');
 }
+const imageChecks=new Map();
 export async function preflight(url){
-  await new Promise((resolve,reject)=>{
+  if(imageChecks.has(url))return imageChecks.get(url);
+  const checked=new Promise((resolve,reject)=>{
     const img=new Image(),timer=setTimeout(()=>reject(Error('Не загрузился фон карточки. Проверь папку cards/ на хостинге.')),5000);
     img.onload=()=>{clearTimeout(timer);resolve();};
     img.onerror=()=>{clearTimeout(timer);reject(Error('Фон карточки недоступен. Проверь папку cards/ на хостинге.'));};img.src=url;
   });
+  if(imageChecks.size>=64)imageChecks.delete(imageChecks.keys().next().value);
+  imageChecks.set(url,checked);
+  try{await checked;}catch(e){if(imageChecks.get(url)===checked)imageChecks.delete(url);throw e;}
 }
 export async function writeExisting(id,state,md,options={}){
   await requireGM();
@@ -31,7 +36,7 @@ export async function writeExisting(id,state,md,options={}){
       if(it.image.width!==state.width||it.image.height!==state.nativeHeight)it.position=resizeFromCorner(it,state.width,state.nativeHeight,dpi);
       it.image=conf.image;it.text=conf.text;it.name=conf.name;it.textItemType='TEXT';
       it.grid={...it.grid,offset:{x:state.width/2,y:state.nativeHeight/2}};
-      it.metadata={...it.metadata,...conf.metadata,[KEY]:{...conf.metadata[KEY],source:(options.visible??it.visible)?sharedSource(md,state.nativeRich)??null:null}};
+      it.metadata={...it.metadata,...conf.metadata,[KEY]:{...conf.metadata[KEY],revision:(it.metadata[KEY].revision||0)+1,source:(options.visible??it.visible)?sharedSource(md,state.nativeRich)??null:null}};
       if(typeof options.visible==='boolean')it.visible=options.visible;
     }
   });
@@ -70,7 +75,7 @@ export async function createNative(state,md,visible=false){
   const position=await OBR.viewport.inverseTransformPoint({x:w*.55,y:h*.48});
   const item=buildImage(conf.image,{dpi:160,offset:{x:state.width/2,y:state.nativeHeight/2}})
     .name(conf.name).layer('NOTE').textItemType('TEXT').text(conf.text).position(position).visible(visible).metadata({...conf.metadata,[KEY]:{...conf.metadata[KEY],source:visible?sharedSource(md,state.nativeRich)??null:null}}).locked(false).build();
-  await OBR.scene.items.addItems([item]);rememberSource(item.id,md,state.nativeRich);
+  rememberSource(item.id,md,state.nativeRich);await OBR.scene.items.addItems([item]);
   try{await OBR.player.select([item.id],true);}catch{}
   return item.id;
 }
@@ -85,7 +90,7 @@ export async function openQuick(item,point){
   const top=Math.max(margin,Math.min(rect.top-toolbar,vh-toolbar-100-margin));
   const maxH=Math.max(150,vh-top-margin);
   const height=Math.min(maxH,Math.max(toolbar+80,Math.ceil(rect.height)+toolbar));
-  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.7.1');
+  const url=new URL('quick.html',BASE);url.searchParams.set('card',item.id);url.searchParams.set('v','0.8.0');
   for(const [k,v] of Object.entries({w:width,h:rect.height,maxW:vw-left-margin,maxH,ratio:rect.width/item.image.width}))url.searchParams.set(k,String(v));
   await OBR.popover.open({id:QUICK_ID,url:url.href,width,height,hidePaper:true,
     anchorReference:'POSITION',anchorPosition:{left,top},

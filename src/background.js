@@ -108,7 +108,7 @@ OBR.onReady(async()=>{
   gm=await OBR.player.getRole()==='GM';
   const drafts=installDraftRecovery();
   async function init(){
-    previous.clear();for(const timer of timers.values())clearTimeout(timer);timers.clear();drafts.reset();
+    display.reset();previous.clear();for(const timer of timers.values())clearTimeout(timer);timers.clear();drafts.reset();
     if(!await OBR.scene.isReady()){sceneItems=[];return;}
     gridDpi=await OBR.scene.grid.getDpi();
     const items=await OBR.scene.items.getItems();

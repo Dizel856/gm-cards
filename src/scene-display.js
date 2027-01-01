@@ -38,14 +38,13 @@ function identity(item,kind,layer,position=item.position){
     .attachedTo(item.id).disableAttachmentBehavior(['VISIBLE','LOCKED','COPY'])
     .metadata({[DISPLAY_KEY]:{id:item.id,kind}});
 }
-function displayFor(item,gm,dpi){
+function displayFor(item,gm,dpi,layoutForItem){
   if(!gm&&!item.visible)return [];
   const p=PALETTES[item.metadata[KEY].color],f=ratio(item,dpi),w=item.image.width,h=item.image.height;
   // The original is still fully interactive. The opaque, text-free local
   // mirror replaces its translucent (or blank) native presentation.
   const paper=identity(item,'paper',item.layer)(buildImage(item.image,item.grid)).build();
-  const rich=decodeRich(sourceFromItem(item)),font=item.text?.style?.fontSize||FONT_SIZE;
-  const layout=cardLayout(rich,w,font,measureScene),result=[paper];
+  const {rich,font,layout}=layoutForItem(item),result=[paper];
   const style=(size,bold=false)=>({fontFamily:'Roboto',fontWeight:bold?700:400,fontSize:size*f,lineHeight:1.38,
     textAlign:'LEFT',textAlignVertical:'TOP',padding:0,fillColor:p.ink,fillOpacity:1,strokeColor:p.ink,strokeOpacity:0,strokeWidth:0});
   // Very large legacy notes keep a single safe fallback rather than thousands of local objects.
@@ -80,28 +79,70 @@ function displayFor(item,gm,dpi){
 }
 const key=i=>{const x=i.metadata?.[DISPLAY_KEY];return x?.id&&x?.kind?x.id+':'+x.kind:null;};
 const fields=['name','position','rotation','scale','layer','zIndex','visible','locked','disableHit','disableAutoZIndex','attachedTo','disableAttachmentBehavior','metadata','image','grid','text','textItemType','width','height','shapeType','style'];
-// Coalesce movement and edits to a single local-scene reconciliation.
+// Ignore unrelated token changes; reuse immutable layout and presentation
+// for unchanged cards. Anchor transforms remain native Owlbear transforms.
+const contentKey=i=>JSON.stringify([i.text?.type,i.text?.richText,i.text?.plainText,i.text?.style?.fontSize,i.metadata[KEY].source,i.metadata[KEY].revision,i.image.width]);
+const geometryKey=i=>JSON.stringify([i.position,i.rotation,i.scale,i.layer,i.zIndex,i.visible,i.metadata[KEY].color,i.image,i.grid]);
 export function createDisplaySync(){
-  let queued=null,running=false,closed=false;
-  async function reconcile({items,gm,dpi}){
-    if(!await OBR.scene.isReady())return;
-    const before=(await OBR.scene.local.getItems()).filter(i=>key(i)),desired=items.filter(isGMCard).flatMap(item=>displayFor(item,gm,dpi));
+  let queued=null,running=false,closed=false,generation=0,lastApplied=null;
+  const cache=new Map();
+  function snapshot(items,gm,dpi){
+    const cards=items.filter(i=>isGMCard(i)&&(gm||i.visible)).sort((a,b)=>a.id.localeCompare(b.id));
+    const entries=cards.map(item=>({item,content:contentKey(item),geometry:geometryKey(item)}));
+    return {entries,gm,dpi,signature:JSON.stringify([gm,dpi,entries.map(e=>[e.item.id,e.content,e.geometry])]),generation};
+  }
+  function desiredFor({entries,gm,dpi}){
+    const seen=new Set(),desired=[];
+    for(const {item,content,geometry} of entries){
+      seen.add(item.id);
+      let entry=cache.get(item.id);
+      try{
+        if(!entry||entry.content!==content){
+          const rich=decodeRich(sourceFromItem(item)),font=item.text?.style?.fontSize||FONT_SIZE;
+          entry={content,rich,font,layout:cardLayout(rich,item.image.width,font,measureScene)};
+          cache.set(item.id,entry);
+        }
+        const transform=JSON.stringify([gm,dpi,geometry]);
+        if(entry.transform!==transform){entry.display=displayFor(item,gm,dpi,()=>entry);entry.transform=transform;}
+        desired.push(...entry.display);
+      }catch(e){cache.delete(item.id);console.warn('GM Cards note:',item.id,e);}
+    }
+    for(const id of cache.keys())if(!seen.has(id))cache.delete(id);
+    return desired;
+  }
+  async function reconcile(state){
+    const valid=()=>!closed&&state.generation===generation;
+    if(state.signature===lastApplied||!valid()||!await OBR.scene.isReady()||!valid())return;
+    const before=(await OBR.scene.local.getItems()).filter(i=>key(i));
+    if(!valid())return;
+    lastApplied=null;
+    const desired=desiredFor(state);
     const wanted=new Map(desired.map(i=>[key(i),i])),existing=new Map(),deleted=[];
-    for(const item of before){const k=key(item);if(existing.has(k)||!wanted.has(k))deleted.push(item.id);else existing.set(k,item);}
-    // Delete stale/now-private displays before adding/updating anything.
+    for(const item of before){
+      const k=key(item),fresh=wanted.get(k);
+      if(existing.has(k)||!fresh||item.type!==fresh.type)deleted.push(item.id);else existing.set(k,item);
+    }
     if(deleted.length)await OBR.scene.local.deleteItems(deleted);
+    if(!valid())return;
     const add=[],old=[],next=new Map();
-    for(const [k,fresh] of wanted){const item=existing.get(k);if(!item){add.push(fresh);continue;}if(item.type!==fresh.type){await OBR.scene.local.deleteItems([item.id]);add.push(fresh);continue;}
+    for(const [k,fresh] of wanted){
+      const item=existing.get(k);if(!item){add.push(fresh);continue;}
       const difference=Object.fromEntries(fields.filter(prop=>fresh[prop]!==undefined&&JSON.stringify(item[prop])!==JSON.stringify(fresh[prop])).map(prop=>[prop,fresh[prop]]));
       if(Object.keys(difference).length){old.push(item);next.set(item.id,difference);}
     }
+    // If access changed mid-request, reconcile the newer state first.
+    const accessChanged=()=>queued&&(queued.gm!==state.gm||(!state.gm&&state.entries.some(e=>!queued.entries.some(n=>n.item.id===e.item.id))));
+    if(accessChanged())return;
     if(old.length)await OBR.scene.local.updateItems(old,draft=>{for(const item of draft)Object.assign(item,next.get(item.id));});
+    if(!valid()||accessChanged())return;
     if(add.length)await OBR.scene.local.addItems(add);
+    if(valid())lastApplied=state.signature;
   }
   async function drain(){
     if(running)return;running=true;
     try{while(queued&&!closed){const state=queued;queued=null;try{await reconcile(state);}catch(e){console.warn('GM Cards display:',e);}}}
     finally{running=false;}
   }
-  return {sync(items,gm,dpi=160){queued={items,gm,dpi};void drain();},stop(){closed=true;queued=null;}};
+  return {sync(items,gm,dpi=160){if(closed)return;const state=snapshot(items,gm,dpi);if(!running&&state.signature===lastApplied)return;queued=state;void drain();},
+    reset(){generation++;queued=null;lastApplied=null;cache.clear();},stop(){closed=true;generation++;queued=null;cache.clear();}};
 }

@@ -15,7 +15,7 @@ export function renderInline(nodes,parent){
   }
 }
 export function renderRich(rich,target){
-  target.replaceChildren();
+  const fragment=document.createDocumentFragment();
   for(const n of rich){
     if(n.type==='table'){
       const table=document.createElement('table');table.className='note-table';
@@ -25,24 +25,31 @@ export function renderRich(rich,target){
         row.children.forEach((cell,j)=>{
           const td=document.createElement(i===0?'th':'td');if(i===0)td.scope='col';if(n.align?.[j])td.style.textAlign=n.align[j];renderInline(cell.children,td);tr.append(td);
         });(i===0?head:body).append(tr);
-      });table.append(head,body);target.append(table);
+      });table.append(head,body);fragment.append(table);
     }else if(n.type==='bulleted-list'||n.type==='numbered-list'){
       const list=document.createElement(n.type==='numbered-list'?'ol':'ul');
       n.children.forEach(child=>{const li=document.createElement('li');renderInline(child.children,li);list.append(li);});
-      target.append(list);
+      fragment.append(list);
     }else{
       const element=document.createElement(n.type==='heading-one'?'h3':n.type==='heading-two'?'h2':'p');
       if('text' in n)element.textContent=n.text;else renderInline(n.children,element);
-      target.append(element);
+      fragment.append(element);
     }
   }
+  target.replaceChildren(fragment);
 }
+const widthCache=new Map(),stateCache=new Map();
 let ctx;
 try{ctx=document.createElement('canvas').getContext('2d')}catch{}
 export function measure(text,s,bold,italic=false){
   if(!ctx)return [...text].length*s*.58;
-  ctx.font=(italic?'italic ':'')+(bold?'700 ':'400 ')+s+'px Roboto, Arial, sans-serif';
-  return ctx.measureText(text).width;
+  const font=(italic?'italic ':'')+(bold?'700 ':'400 ')+s+'px Roboto, Arial, sans-serif';
+  const key=font+'\0'+text,cacheable=text.length<=240;
+  if(cacheable&&widthCache.has(key))return widthCache.get(key);
+  if(ctx.font!==font)ctx.font=font;
+  const result=ctx.measureText(text).width;
+  if(cacheable){if(widthCache.size>=1800)widthCache.delete(widthCache.keys().next().value);widthCache.set(key,result);}
+  return result;
 }
 // The host may use Roboto while the iframe falls back to Arial. Allow a
 // small width margin before soft breaks; never rely on the host to wrap.
@@ -55,12 +62,17 @@ export function domMeasure(rich,width,fontSize){
   return probe.getBoundingClientRect().height;
 }
 export function stateFor(md,color,fontSize=FONT_SIZE,manualWidth=null){
+  const key=md.length<=32000?JSON.stringify([md,fontSize,manualWidth]):null;
+  if(key!==null&&stateCache.has(key)){const cached=stateCache.get(key);stateCache.delete(key);stateCache.set(key,cached);return {...cached,color};}
   const rich=decodeRich(md),plain=richToPlain(rich),nativeRich=toNativeRich(rich),nativePlain=richToPlain(nativeRich);
   const layout=layoutFor(rich,fontSize,measure,manualWidth,domMeasure);
   const native=cardLayout(rich,layout.width,fontSize,measureScene);
-  return {rich,plain,nativeRich,nativePlain,color,fontSize,manualWidth,...layout,nativeHeight:chooseHeight(Math.max(native.height+4,layout.actual+2))};
+  const state={rich,plain,nativeRich,nativePlain,color,fontSize,manualWidth,...layout,nativeHeight:chooseHeight(Math.max(native.height+4,layout.actual+2))};
+  if(key!==null){if(stateCache.size>=12)stateCache.delete(stateCache.keys().next().value);stateCache.set(key,state);}
+  return state;
 
 }
+document.fonts?.addEventListener?.('loadingdone',()=>{widthCache.clear();stateCache.clear();});
 export function pasteMarkdown(e,textarea,onInput){
   const html=e.clipboardData?.getData('text/html'),raw=e.clipboardData?.getData('text/plain')??'';
   const explicitMarkdown=/(^|\n)\s{0,3}(?:#{1,6}\s|[-*+]\s|\d+\.\s|---\s*$)|\*\*[^*]+\*\*|~~[^~]+~~/m.test(raw)||/(^|\n)\s*\|?\s*:?-{3,}:?\s*\|/m.test(raw);
@@ -98,7 +110,7 @@ export function rememberSource(id,md,rich){localWrite('gm-cards:source:1:'+id,{m
 export function sourceFromItem(item){
   if(item.text.type==='PLAIN')return item.text.plainText||'';
   const rich=item.text.richText,saved=localRead('gm-cards:source:1:'+item.id,null);
-  const shared=item.metadata?.[KEY]?.source;
-  if(shared&&shared.signature===richSignature(rich)&&typeof shared.md==='string')return shared.md;
-  return saved&&(saved.signature===richSignature(rich)||saved.signature===JSON.stringify(rich))?saved.md:richToMarkdown(rich);
+  const shared=item.metadata?.[KEY]?.source,signature=richSignature(rich);
+  if(shared&&shared.signature===signature&&typeof shared.md==='string')return shared.md;
+  return saved&&(saved.signature===signature||saved.signature===JSON.stringify(rich))?saved.md:richToMarkdown(rich);
 }
